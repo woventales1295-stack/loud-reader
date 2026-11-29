@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -277,6 +278,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     private final ConcurrentHashMap<Integer, String> syncBodies = new ConcurrentHashMap<Integer, String>();
 
     /** Runs on a server thread: hands the request to the page's JavaScript and waits for its reply. */
+    static volatile boolean active = false;   // true while the app is on screen (the background job skips itself then)
     private volatile boolean appPaused = false;
 
     private SyncServer.Reply syncForward(String method, String target, String body) {
@@ -547,6 +549,33 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         public void syncStop() { if (syncServer != null) syncServer.stop(); }
 
         @JavascriptInterface
+        public String localIps() {
+            StringBuilder sb = new StringBuilder("[");
+            List<String> ips = SyncServer.localIps();
+            for (int i = 0; i < ips.size(); i++) { if (i > 0) sb.append(','); sb.append('"').append(ips.get(i)).append('"'); }
+            return sb.append("]").toString();
+        }
+
+        @JavascriptInterface
+        public void setBackgroundSync(boolean on) {
+            try {
+                android.app.job.JobScheduler js = (android.app.job.JobScheduler) getSystemService(Context.JOB_SCHEDULER_SERVICE);
+                if (on) {
+                    if (js.getPendingJob(4711) == null) {
+                        android.app.job.JobInfo info = new android.app.job.JobInfo.Builder(4711, new android.content.ComponentName(MainActivity.this, SyncJob.class))
+                            .setRequiredNetworkType(android.app.job.JobInfo.NETWORK_TYPE_UNMETERED)
+                            .setPeriodic(15 * 60 * 1000L)
+                            .setPersisted(true)
+                            .build();
+                        js.schedule(info);
+                    }
+                } else {
+                    js.cancel(4711);
+                }
+            } catch (Throwable ignored) { }
+        }
+
+        @JavascriptInterface
         public String syncBody(int id) { String b = syncBodies.remove(id); return b == null ? "" : b; }
 
         @JavascriptInterface
@@ -799,6 +828,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     protected void onResume() {
         super.onResume();
         appPaused = false;
+        active = true;
         if (webView != null) webView.onResume();
     }
 
@@ -854,6 +884,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     protected void onPause() {
         super.onPause();
         appPaused = true;
+        active = false;
         if (webView != null) webView.onPause();
     }
 

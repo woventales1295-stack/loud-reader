@@ -72,7 +72,8 @@ const Sync = (() => {
   function setPeer(p){ const o=store(); o.peers[p.id]=Object.assign(o.peers[p.id]||{},p); persist(); }
   function forget(id){ const o=store(); delete o.peers[id]; persist(); if(!wantServer()) stopServer(); }
   const pref=(k)=>store()[k]!==false;
-  function setPref(k,v){ store()[k]=!!v; persist(); autoStart(); }
+  let bgStatus="";
+  function setPref(k,v){ store()[k]=!!v; persist(); return autoStart(); }
 
   /* ----- host side: answers requests that the native server forwards ----- */
   function parseTarget(t){ const i=t.indexOf("?"), path=i<0?t:t.slice(0,i), q={}; if(i>=0) for(const kv of t.slice(i+1).split("&")){ const j=kv.indexOf("="); if(j>0) q[decodeURIComponent(kv.slice(0,j))]=decodeURIComponent(kv.slice(j+1)); } return {path,q}; }
@@ -134,7 +135,7 @@ const Sync = (() => {
   async function findPeer(p){
     if(p.addr){ const j=await ping(p.addr,1500); if(j&&j.id===p.id) return p.addr; }
     if(Date.now()-(lastScan[p.id]||0)<60000) return null; lastScan[p.id]=Date.now();
-    const own=new Set(serverIps), bases=[...new Set(serverIps.map(ip=>ip.split(".").slice(0,3).join(".")))]; if(!bases.length) return null;
+    const mine=serverIps.length?serverIps:Native.localIps(); const own=new Set(mine), bases=[...new Set(mine.map(ip=>ip.split(".").slice(0,3).join(".")))]; if(!bases.length) return null;
     const ports=[...new Set([PORT_HINT,p.addr?+p.addr.split(":")[1]:0].filter(Boolean))];
     const cand=[]; for(const b of bases) for(let i=1;i<255;i++){ const ip=b+"."+i; if(!own.has(ip)) for(const pt of ports) cand.push(ip+":"+pt); }
     let found=null, next=0;
@@ -232,7 +233,7 @@ const Sync = (() => {
   /* ----- automatic syncing while both apps are open on the same Wi-Fi ----- */
   let autoTimer=null, autoBusy=false, onAuto=null;
   async function tick(){
-    if(autoBusy||running||!pref("auto")||document.hidden) return;
+    if(autoBusy||running||!pref("auto")||(document.hidden&&!Native.desktop)) return;   // the Mac app keeps syncing with its window closed
     if(Date.now()-lastHostActivity<20000) return;   // the other device is already syncing with us
     const list=Object.values(peers()); if(!list.length) return;
     autoBusy=true;
@@ -251,16 +252,24 @@ const Sync = (() => {
   async function autoStart(){
     if(!(Native.has||Native.desktop)) return;
     try{ if(wantServer()) await ensureServer(); else if(hosting && !code) stopServer(); }catch(e){}
+    try{ bgStatus=(await Native.setBackground(wantServer() && pref("bg")))||""; }catch(e){}
     if(wantServer()){ if(!autoTimer){ autoTimer=setInterval(tick,90000); document.addEventListener("visibilitychange",()=>{ if(!document.hidden) setTimeout(tick,1500); }); } setTimeout(tick,3000); }
     else if(autoTimer){ clearInterval(autoTimer); autoTimer=null; }
   }
-  setTimeout(autoStart,2500);
+  /* Android starts an invisible copy of the app every ~15 minutes (on Wi-Fi) just to sync; it asks us to run here and then closes itself */
+  async function backgroundRun(){
+    try{
+      await new Promise(r=>setTimeout(r,1200));
+      if(pref("auto")&&pref("bg")) for(const p of Object.values(peers())){ try{ await syncPeer(p.id,null,null,{auto:true}); }catch(e){} }
+    } finally{ try{ AndroidBridge.bgDone(); }catch(e){} }
+  }
+  if(Native.bg) setTimeout(backgroundRun,1500); else setTimeout(autoStart,2500);
 
   return {
     deviceName(){ return Native.desktop?"Mac":(Native.has?"Android":"Browser"); },
     available(){ return Native.has||Native.desktop; },
     startPairing, stopPairing, sync, syncPeer, handle, localState, need, apply, normAddr, tick,
-    peers:()=>Object.values(peers()), forget, pref, setPref,
+    peers:()=>Object.values(peers()), forget, pref, setPref, backgroundRun, bgStatus:()=>bgStatus,
     isPairing:()=>!!code, setActivity(fn){ onHostActivity=fn; }, setAutoReporter(fn){ onAuto=fn; },
     _test:{ setCode(c){ code=c; hosting=true; }, setTransport(fn){ transport=fn; }, setServerIps(a){ serverIps=a; hosting=true; }, store, fromB64, toB64 }
   };
@@ -287,7 +296,7 @@ window.__lrSyncDispatch=async(id,method,target)=>{ let r; try{ r=await Sync.hand
       rm.onclick=async()=>{ const r=await dlgConfirm("Forget "+(p.name||"this device")+"?","Books and notes stay as they are. You'll need to pair again to sync.","Forget"); if(r){ Sync.forget(p.id); renderPeers(); } };
       row.appendChild(info); row.appendChild(now); row.appendChild(pick); row.appendChild(rm); box.appendChild(row);
     });
-    $("#syncAuto").checked=Sync.pref("auto"); $("#syncBooks").checked=Sync.pref("books"); $("#syncAutoRow").hidden=!list.length;
+    $("#syncAuto").checked=Sync.pref("auto"); $("#syncBooks").checked=Sync.pref("books"); $("#syncBg").checked=Sync.pref("bg"); $("#syncAutoRow").hidden=!list.length;
   }
   async function runPeer(id,pick){
     document.querySelectorAll("#syncPeers button").forEach(b=>b.disabled=true);
@@ -314,6 +323,7 @@ window.__lrSyncDispatch=async(id,method,target)=>{ let r; try{ r=await Sync.hand
   modal.addEventListener("click",(e)=>{ if(e.target===modal) close(); });
   $("#syncAuto").onchange=(e)=>Sync.setPref("auto",e.target.checked);
   $("#syncBooks").onchange=(e)=>Sync.setPref("books",e.target.checked);
+  $("#syncBg").onchange=async(e)=>{ await Sync.setPref("bg",e.target.checked); const b=Sync.bgStatus(); if(e.target.checked&&b==="needs-approval") setSt("To open BuX at login, approve it in System Settings › General › Login Items."); else if(e.target.checked&&b==="login-item-failed") setSt("Couldn't add BuX to Login Items. BuX will still keep syncing while it stays open in the background."); };
   let hostBusy=false;
   $("#syncHostBtn").onclick=async()=>{
     if(hostBusy) return; hostBusy=true;

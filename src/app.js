@@ -109,6 +109,9 @@ const dlgChoose=async(title,choices)=>{ const r=await dlg({title,choices,hideOk:
 /* ---------- native bridge helpers (no-ops outside the Android wrapper) ---------- */
 const Native = {
   has: typeof AndroidBridge!=="undefined",
+  get bg(){ try{ return this.has && typeof AndroidBridge.isBackground==="function" && !!AndroidBridge.isBackground(); }catch(e){ return false; } },   // the invisible page the phone starts for background sync
+  localIps(){ try{ return this.has && typeof AndroidBridge.localIps==="function" ? JSON.parse(AndroidBridge.localIps()) : []; }catch(e){ return []; } },
+  async setBackground(on){ try{ if(this.has && typeof AndroidBridge.setBackgroundSync==="function") AndroidBridge.setBackgroundSync(!!on); else if(this.desktop && DesktopBridge.setBackground) return await DesktopBridge.setBackground(!!on); }catch(e){} return ""; },
   desktop: typeof DesktopBridge!=="undefined",   // macOS (Electron) build
   keepOn(on){ try{ if(this.has) AndroidBridge.setKeepScreenOn(!!on); }catch(e){} },
   // Saves a Blob. Android: chunked base64 into Downloads/LoudReader (large single bridge
@@ -339,7 +342,7 @@ const ReadAloud = {
       ? '<svg viewBox="0 0 24 24"><path d="M5 9v6h4l5 5V4L9 9H5zm13.5 3c0-1.77-1-3.29-2.5-4.03v8.05c1.5-.73 2.5-2.25 2.5-4.02z"/></svg> Read aloud: On'
       : '<svg viewBox="0 0 24 24"><path d="M5 9v6h4l5 5V4L9 9H5zm9.4 3 2-2-1.4-1.4-2 2-2-2L9.6 10l2 2-2 2L11 15.4l2-2 2 2 1.4-1.4z"/></svg> Read aloud: Off (direct reading)';
     btn.title = this.enabled ? "Turn off to read silently" : "Turn on to have books read aloud";
-    UI.enableControls(UI.activeId!=null && Reader.words.length>0);
+    UI.enableControls(UI.activeId!=null && (Reader.words.length>0 || Reader.lazy));
   },
   async toggle(){
     this.enabled=!this.enabled;
@@ -1388,7 +1391,7 @@ const Reader = {
       frag.appendChild(p);
     });
     if (opts.totalPages && opts.totalPages>this.totalPages) this.totalPages=opts.totalPages;
-    content.appendChild(frag); this.buildSentences();
+    content.appendChild(frag); this._sd=true;
     content.querySelectorAll("p").forEach(p=>this._mio.observe(p));
     this._figs.forEach(f=>this._iio.observe(f));
   },
@@ -1442,19 +1445,25 @@ const Reader = {
       if (this.words.length) this.words[this.words.length-1].blockEnd=true;
     });
     if (opts.totalPages && opts.totalPages>this.totalPages) this.totalPages=opts.totalPages;
-    this.buildSentences();
+    this._sd=true;
 
     this.pdfProxy = await openPageSource(doc);
     const n = Math.max(this.totalPages, this.pdfProxy.numPages||0);
+    if (n>this.totalPages) this.totalPages=n;   // pages without any text still count
     const frag=document.createDocumentFragment();
     let firstDims=null; // image books: don't decode every page up front; assume page 1's shape until each page renders
+    let lazyD=!!this.pdfProxy.lazyDims;
+    if (!lazyD && n>12){   // most PDFs have one page size: check three pages instead of loading every page before showing the book
+      try{ const ds=[]; for(const q of [1,2,3]){ const v=(await this.pdfProxy.getPage(q)).getViewport({scale:1}); ds.push(v); }
+        if (ds.every(v=>Math.abs(v.width-ds[0].width)<1 && Math.abs(v.height-ds[0].height)<1)){ lazyD=true; firstDims=ds[0]; } }catch(e){}
+    }
     for (let p=1;p<=n;p++){
       let vp1;
-      if (this.pdfProxy.lazyDims && firstDims) vp1=firstDims;
+      if (lazyD && firstDims) vp1=firstDims;
       else {
         try{ vp1=(await this.pdfProxy.getPage(p)).getViewport({scale:1}); }
         catch(e){ vp1={width:612,height:792}; }
-        if (this.pdfProxy.lazyDims) firstDims=vp1;
+        if (lazyD) firstDims=vp1;
       }
       this.pagePtWidth[p]=vp1.width; this.pagePtHeight[p]=vp1.height;
       const wrapper=el("div","pdfpage"); wrapper.dataset.page=String(p); wrapper.dataset.rendered="0";
@@ -1503,12 +1512,12 @@ const Reader = {
   },
 
   buildSentences(){
-    const n=this.words.length; this.sentStart=new Array(n); this.sentEnd=new Array(n);
+    this._sd=false; const n=this.words.length; this._ss=new Array(n); this._se=new Array(n); this._st=[];
     let start=0; const closers=/[.!?…]["'”’)\]]*$/;
     for(let i=0;i<n;i++){ const w=this.words[i];
       if(closers.test(w.text)||w.blockEnd||(i-start>=40)||i===n-1){
-        for(let j=start;j<=i;j++){ this.sentStart[j]=start; this.sentEnd[j]=i; }
-        this.starts.push(start); start=i+1;
+        for(let j=start;j<=i;j++){ this._ss[j]=start; this._se[j]=i; }
+        this._st.push(start); start=i+1;
       }
     }
   },
@@ -1522,6 +1531,13 @@ const Reader = {
     return null;
   }
 };
+// Sentence boundaries are only needed for audio and a few position helpers, so they're built on first use, not while opening a book.
+Object.defineProperties(Reader,{
+  sentStart:{ get(){ if(this._sd) this.buildSentences(); return this._ss; }, set(v){ this._ss=v; }, configurable:true },
+  sentEnd:{ get(){ if(this._sd) this.buildSentences(); return this._se; }, set(v){ this._se=v; }, configurable:true },
+  starts:{ get(){ if(this._sd) this.buildSentences(); return this._st; }, set(v){ this._st=v; }, configurable:true }
+});
+Reader._ss=[]; Reader._se=[]; Reader._st=[]; Reader._sd=false; Reader.lazy=false;
 
 async function renderPageCanvas(wrapper, pageNum){
   if (wrapper.dataset.rendered==="1" || wrapper.dataset.rendering==="1" || !Reader.pdfProxy) return;
@@ -1599,7 +1615,8 @@ const Speech = {
     u.onerror=(ev)=>{ if(ev.error!=="interrupted"&&ev.error!=="canceled") setStatus("Speech error: "+ev.error); };
     this.utter=u; this.synth.speak(u);
   },
-  play(force){ if(!Reader.words.length || !ReadAloud.enabled) return;
+  play(force){ if(Reader.lazy && ReadAloud.enabled){ ensureText().then(ok=>{ if(ok) this.play(force); }); return; }
+    if(!Reader.words.length || !ReadAloud.enabled) return;
     const resuming = this.synth.paused&&this.synth.speaking;
     this.playing=true; UI.setPlaying(true); Reading.keepAwake(); showDock(true);
     if(resuming){ Follow.setOn(true); this.synth.resume(); }
@@ -1727,7 +1744,7 @@ const UI = {
   setPlaying(on){ $("#playIcon").innerHTML=on?'<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>':'<path d="M8 5v14l11-7z"/>'; $("#playBtn").title=on?"Pause":"Play"; },
   enableControls(on){
     const ttsOn = on && (typeof ReadAloud==="undefined" || ReadAloud.enabled);
-    ["#playBtn","#prevBtn","#nextBtn","#voiceSel","#rate","#pitch"].forEach(s=>{ const e=$(s); if(e) e.disabled=!ttsOn; });
+    ["#playBtn","#prevBtn","#nextBtn","#voiceSel","#rate","#pitch"].forEach(s=>{ const e=$(s); if(e) e.disabled=!ttsOn || (Reader.lazy && (s==="#prevBtn"||s==="#nextBtn")); });
     $("#seek").disabled=!on; // scrubbing/position-marking still works without read-aloud
     if(typeof updateDockInfo==="function") updateDockInfo();
   },
@@ -2106,7 +2123,7 @@ const GSearch = {
     await DB.putText({id:doc.id, v:TEXT_V, n:w, chunks});
   },
   async pump(){
-    if(this.running) return; this.running=true;
+    if(this.running || Native.bg) return; this.running=true;
     try{
       for(;;){
         await idleFor(3000);       // never work while you are touching the screen or reading
@@ -2506,6 +2523,18 @@ async function importFolder(fileList){
 
 let parseToken=0;
 const PARSE_V=3;
+/* A PDF that has never been read aloud / read as text here is opened straight away as page images. Reading every page's text just to
+   show the book is wasted work, so it waits until someone presses play. (Books that already have highlights, a text position or a view
+   preference for text are loaded the normal way, because those need the words.) */
+async function shouldDeferText(doc){
+  if(extOf(doc.name)!=="pdf" || (doc.ocrText&&doc.ocrText.length)) return false;
+  try{
+    const set=await DB.getMeta(Theme.SETTINGS_ID); if(set && set.viewMode==="text") return false;
+    const m=await DB.getMeta(doc.id); if(m && ((m.progress>0 && !m.page) || m.audioPos>0)) return false;
+    if((await DB.annotationsForDoc(doc.id)).length) return false;
+  }catch(e){ return false; }
+  return true;
+}
 async function openDoc(id){
   const token=++parseToken; Speech.stop();
   try{ await Reading.flush(); }catch(e){}
@@ -2522,6 +2551,7 @@ async function openDoc(id){
       // parsed text is cached (PDF text extraction is the slow part), so reopening a book is instant
       let cached=null; try{ cached=await DB.getParsed(id); }catch(e){}
       if(cached && cached.v===PARSE_V && Array.isArray(cached.blocks)){ blocks=cached.blocks; doc._ctx=cached.ctx||{}; }
+      else if(await shouldDeferText(doc)){ blocks=[]; doc._ctx={ lazy:true, pages:1 }; }   // text PDFs open as page images; their text is only extracted when audio (or text view) is asked for
       else {
         const ctx={}; blocks=await parseDoc(doc,(p)=>{ if(token===parseToken) setStatus(`Reading… ${Math.round(p*100)}%`); },ctx); doc._ctx=ctx;
         // structured-cloning a big parse result blocks the UI for a moment: do it later, and skip monster books
@@ -2538,6 +2568,7 @@ async function openDoc(id){
 let currentDoc=null, currentBlocks=null, currentFromOcr=false;
 async function finishOpen(doc, blocks, fromOcr){
   currentDoc=doc; currentBlocks=blocks; currentFromOcr=fromOcr;
+  const fromLazy=!!(doc._ctx&&doc._ctx.lazy);
   if (typeof Annot!=="undefined") Annot.cancelSelection();
   if (typeof Ink!=="undefined"){ Ink.setActive(false); await Ink.loadForDoc(doc.id); }
   const ext = extOf(doc.name);
@@ -2554,7 +2585,7 @@ async function finishOpen(doc, blocks, fromOcr){
     else mode = pref;
   }
 
-  Reader.setImageSource(doc);
+  Reader.setImageSource(doc); Reader.lazy=fromLazy;
   if (typeof Pager!=="undefined" && Pager.on) Pager.disable(true);   // old book's page layout must not touch the new book (it used to reset the saved position to page 1)
   if (isPdf && mode==="pdf") await Reader.renderPdf(blocks, doc, { totalPages: doc._ctx&&doc._ctx.pages });
   else Reader.render(blocks, { totalPages: doc._ctx&&doc._ctx.pages });
@@ -2570,14 +2601,14 @@ async function finishOpen(doc, blocks, fromOcr){
   resumedPct = Reading.restore(meta) || 0;
   Reading.syncChrome();
   DB.setMeta(doc.id,Reader.words.length?{ wordCount:Reader.words.length, lastOpened:Date.now() }:{ lastOpened:Date.now() });
-  const wc=Reader.bodyWordCount; const base=`${wc.toLocaleString()} words · ${Reader.starts.length.toLocaleString()} sentences`;
+  const wc=Reader.bodyWordCount; const base=fromLazy?`${(Reader.totalPages||0).toLocaleString()} pages`:`${wc.toLocaleString()} words`;
   const fallbackNote = autoFellBack ? " (switched to text view — this document has no word positions to tap in PDF view)" : "";
   setStatus((resumedPct?`Resumed at ${resumedPct}% · ${base}.`:`Ready · ${base}.`)+` ${fallbackNote}`);
   const pages=doc._ctx&&doc._ctx.pages;
-  const lowText=!fromOcr && ext==="pdf" && (Reader.bodyWordCount<Math.max(25,(pages||1)*10));
+  const lowText=!fromLazy && !fromOcr && ext==="pdf" && (Reader.bodyWordCount<Math.max(25,(pages||1)*10));
   if(isComic && !fromOcr){ showOcrBar(doc, "comic"); setStatus(`${(pages||0).toLocaleString()} pages · run OCR to read this aloud.`); }
   else if(lowText) showOcrBar(doc, "scanned");
-  else if(!fromOcr && ext==="pdf" && looksLikeGarbledDevanagari()) showOcrBar(doc, "garbled");
+  else if(!fromLazy && !fromOcr && ext==="pdf" && looksLikeGarbledDevanagari()) showOcrBar(doc, "garbled");
 }
 
 function updateViewModeBtn(isPdf, mode){
@@ -2587,7 +2618,41 @@ function updateViewModeBtn(isPdf, mode){
   btn.textContent = mode==="pdf" ? "\uD83D\uDCC4 PDF view (tap to switch to Text)" : "\uD83D\uDCDD Text view (tap to switch to PDF)";
   if (typeof Ink!=="undefined") Ink.setAvailable(mode==="pdf");
 }
+/* Reads the document's text the first time it is needed (audio, text view), then switches the page view to its word-aware form. */
+let _ensuring=null;
+function ensureText(){
+  const doc=currentDoc; if(!doc || !Reader.lazy) return Promise.resolve(true);
+  if(_ensuring) return _ensuring;
+  const token=parseToken;
+  _ensuring=(async()=>{
+    setStatus("Preparing this book for audio…"); UI.enableControls(false);
+    const ctx={}; let blocks;
+    try{ blocks=await parseDoc(doc,(p)=>{ if(token===parseToken) setStatus(`Preparing this book for audio… ${Math.round(p*100)}%`); },ctx); }
+    catch(e){ setStatus("Couldn't read this document's text: "+(e.message||e)); UI.enableControls(true); return false; }
+    if(token!==parseToken || currentDoc!==doc) return false;
+    const pg=Reading.pageNow ? Reading.pageNow() : 1; const wasSeek=null;
+    doc._ctx=ctx; Reader.lazy=false;
+    if(blocks.length && blocks.length<60000) setTimeout(()=>{ if(UI.activeId===doc.id) DB.putParsed({id:doc.id, v:PARSE_V, blocks, ctx}).catch(()=>{}); }, 2500);
+    const hasText = blocks.length && blocks.some(b=>b && typeof b==="object" && Array.isArray(b.words) && b.words.length>0);
+    if(!hasText){   // scanned pages: nothing to read aloud until OCR
+      currentBlocks=[]; Reader.lazy=false; UI.enableControls(true); showOcrBar(doc,"scanned"); setStatus("This PDF has no text layer — run OCR to read it aloud."); return false;
+    }
+    currentBlocks=blocks;
+    await Reader.renderPdf(blocks, doc, { totalPages: ctx.pages });
+    Annot.renderAll(); lastHi=-1; _lastHlBox=null;
+    $("#seek").max=Math.max(0,Reader.words.length-1);
+    updatePageNav(); updateViewModeBtn(true,"pdf"); UI.enableControls(true);
+    const w=Reader.wordIndexForPage(pg); const idx=w!=null?w:0;
+    Speech.cursor=idx; Reading.pos=idx; Reading.syncChrome();
+    await new Promise(r=>setTimeout(r,30)); Reading.goToWord(idx,{noAudio:true}); await new Promise(r=>setTimeout(r,120));
+    const wc=Reader.bodyWordCount; setStatus(`Ready · ${wc.toLocaleString()} words.`);
+    if(ctx.pages && wc<Math.max(25,ctx.pages*10)) showOcrBar(doc,"scanned"); else if(looksLikeGarbledDevanagari()) showOcrBar(doc,"garbled");
+    return true;
+  })().finally(()=>{ _ensuring=null; });
+  return _ensuring;
+}
 $("#viewModeBtn").onclick=async()=>{
+  if (Reader.lazy){ if(!(await ensureText())) return; }
   if (!currentDoc || !currentBlocks) return;
   const next = Reader.mode==="pdf" ? "text" : "pdf";
   const savedCursor = Reading.measure ? (Reading.measure()||0) : (Speech.cursor||0);

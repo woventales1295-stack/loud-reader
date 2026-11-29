@@ -1,6 +1,7 @@
 import Cocoa
 import WebKit
 import Network
+import ServiceManagement
 
 let selfTest = ProcessInfo.processInfo.environment["LR_SELFTEST"] == "1"
 
@@ -14,6 +15,7 @@ let shimJS = """
     beginSave:(name,reuse)=>post({op:'begin',name:name,reuse:!!reuse}),
     write:(id,u8)=>post({op:'write',id:id,b64:b64(u8)}),
     finish:(id)=>post({op:'finish',id:id}), abort:(id)=>post({op:'abort',id:id}), reveal:(p)=>post({op:'reveal',path:p}),
+    setBackground:(on)=>post({op:'setBackground',on:!!on}),
     syncStart:()=>post({op:'syncStart'}), syncStop:()=>post({op:'syncStop'}),
     onOpenFile:(f)=>{ cb=f; while(q.length) f.apply(null,q.shift()); }};
   window.__lrOpen=async(path,name,size)=>{
@@ -149,6 +151,19 @@ final class SyncServer {
     }
 }
 
+enum SyncLogin {
+    static var isOn: Bool { if #available(macOS 13.0, *) { return SMAppService.mainApp.status == .enabled } else { return false } }
+    /// Opens BuX at login while background syncing is on. Returns a short status the page can show.
+    static func set(_ on: Bool) -> String {
+        guard #available(macOS 13.0, *) else { return "" }
+        do {
+            if on { if SMAppService.mainApp.status != .enabled { try SMAppService.mainApp.register() } }
+            else if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
+        } catch { return "login-item-failed" }
+        return SMAppService.mainApp.status == .requiresApproval ? "needs-approval" : ""
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply {
     var window: NSWindow!
     var web: WKWebView!
@@ -181,18 +196,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 820),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "BuX"
+        window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 420, height: 480)
         window.contentView = web
         window.setFrameAutosaveName("LoudReaderMain")
         if !window.setFrameUsingName("LoudReaderMain") { window.center() }
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        // started by the login item a moment after boot: stay in the background, the Dock icon opens the window
+        let atLogin = !selfTest && keepRunning && ProcessInfo.processInfo.systemUptime < 240 && SyncLogin.isOn
+        if !atLogin { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep], reason: "BuX keeps your devices in sync")
         let page = Bundle.main.resourceURL!.appendingPathComponent("app/index.html")
         web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
         if selfTest { DispatchQueue.main.asyncAfter(deadline: .now() + 150) { print("SELFTEST timeout"); exit(2) } }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    // With a paired device, closing the window keeps BuX running so it can keep syncing (Cmd+Q quits for real).
+    var keepRunning: Bool { UserDefaults.standard.object(forKey: "keepRunning") as? Bool ?? true }
+    var activity: NSObjectProtocol?
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { selfTest ? true : !keepRunning }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+        return true
+    }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for u in urls { if pageReady { deliver(u) } else { pending.append(u) } }
@@ -213,7 +238,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 case .success(let v):
                     let s = (v as? String) ?? "nil"
                     print("SELFTEST " + s)
-                    exit(s.contains("\"ok\":true") ? 0 : 1)
+                    if !s.contains("\"ok\":true") { exit(1) }
+                    // with the window hidden (closed to the background) the page must keep running and answering the sync server
+                    self.window.orderOut(nil)
+                    let js = "const h = await window.__LoudReader.Sync.startPairing(); await new Promise(r => setTimeout(r, 12000)); const j = await (await fetch('http://127.0.0.1:' + h.port + '/ping')).json(); window.__LoudReader.Sync.stopPairing(); return JSON.stringify({bg: j.ok === true, hidden: document.hidden});"
+                    self.web.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { r2 in
+                        switch r2 {
+                        case .success(let v2):
+                            let t = (v2 as? String) ?? "nil"
+                            print("SELFTEST_HIDDEN " + t)
+                            exit(t.contains("\"bg\":true") ? 0 : 1)
+                        case .failure(let e2):
+                            print("SELFTEST_HIDDEN failure \(e2)"); exit(1)
+                        }
+                    }
                 case .failure(let e):
                     print("SELFTEST failure \(e)")
                     exit(1)
@@ -297,6 +335,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                     replyHandler("{\"port\":\(p),\"ips\":[\(ips)]}", nil)
                 }
             }
+        case "setBackground":
+            let on = (m["on"] as? Bool) ?? false
+            UserDefaults.standard.set(on, forKey: "keepRunning")
+            replyHandler(SyncLogin.set(on), nil)
         case "syncStop":
             sync.stop(); replyHandler(true, nil)
         case "reveal":
