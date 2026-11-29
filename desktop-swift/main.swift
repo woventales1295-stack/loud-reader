@@ -213,7 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     // With a paired device, closing the window keeps BuX running so it can keep syncing (Cmd+Q quits for real).
     var keepRunning: Bool { UserDefaults.standard.object(forKey: "keepRunning") as? Bool ?? true }
     var activity: NSObjectProtocol?
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { selfTest ? true : !keepRunning }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { selfTest ? false : !keepRunning }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
         return true
