@@ -438,6 +438,8 @@
   body.paged #content{max-width:none !important; position:relative; transform-origin:0 0; will-change:transform; backface-visibility:hidden}
   body.paged #content:not(.pdfmode){display:flex; flex-direction:row}
   body.paged .pchunk{box-sizing:content-box}
+  /* scroll mode: off-screen paragraphs skip layout/paint, so even huge books open at once */
+  body:not(.paged) #content p{content-visibility:auto; contain-intrinsic-size:auto 5em}
   body.paged #content p{orphans:2; widows:2}
   body.paged #content p.k-h1,body.paged #content p.k-h2,body.paged #content p.k-h3{break-after:avoid}
   body.paged #content.pdfmode{display:flex; flex-direction:row; align-items:center; width:auto}

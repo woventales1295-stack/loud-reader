@@ -209,6 +209,10 @@ const Reading = {
     this.suspend++;
     rd.scrollTo({ top:Math.max(0, top), behavior: opts.smooth ? "smooth" : "auto" });
     setTimeout(()=>{ this.suspend = Math.max(0, this.suspend - 1); this.update(true); }, opts.smooth ? 450 : 30);
+    if (!opts.smooth && Reader.mode !== "pdf"){   // off-screen paragraphs use estimated heights until laid out: re-aim once real heights are known
+      const fix = ()=>{ const w = Reader.words[i], s = w && w._s; if (!s) return; const d = s.getBoundingClientRect().top - line; if (Math.abs(d) > 6){ this.suspend++; rd.scrollBy({ top:d, behavior:"auto" }); setTimeout(()=>{ this.suspend = Math.max(0, this.suspend - 1); }, 30); } };
+      setTimeout(fix, 60); setTimeout(fix, 250);
+    }
     this.pos = i;
     if (!opts.noAudio && Speech.playing){ Speech.jump(Reader.sentStart[i]); }
     else if (!opts.noAudio){ Speech.cursor = Reader.sentStart[i]; }
