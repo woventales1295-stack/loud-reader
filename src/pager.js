@@ -114,7 +114,7 @@ const Pager = {
     nodes.forEach(p => {
       const B = p._B, n = B ? B.n : 40;
       const heading = p.classList.contains("k-h1") || p.classList.contains("k-h2");
-      if (!cur || (heading && wordsIn >= 1800) || wordsIn >= 6000) open();
+      if (!cur || (heading && wordsIn >= (Native.has ? 1200 : 1800)) || wordsIn >= (Native.has ? 3000 : 6000)) open();
       cur.el.appendChild(p); wordsIn += n;
       if (B){ nextWord = B.first + B.n; cur.w1 = nextWord - 1; B.ch = chunks.length - 1; }
     });
@@ -175,15 +175,18 @@ const Pager = {
   refine(){
     clearTimeout(this._refT);
     if (!this.on || this.mode !== "text" || !this.chunks) return;
-    this._refT = setTimeout(() => {
+    const run = (dl) => {
       if (!this.on || !this.chunks) return;
-      if (this._moving || this._touching){ this.refine(); return; }
+      if (this._moving || this._touching || (Native.has && Date.now() - (Reading.lastActive || 0) < 1500)){ this.refine(); return; }
+      if (Native.has && dl && !dl.didTimeout && dl.timeRemaining() < 10){ this.refine(); return; }
       const kc = this.locate(this.idx).k; let best = -1, bd = 1e9;
       for (let j = 0; j < this.chunks.length; j++){ if (!this.chunks[j]._measured){ const d = Math.abs(j - kc); if (d < bd){ bd = d; best = j; } } }
       if (best < 0){ this.label(); return; }
       this.ensure(best, false); this.label();
       this.refine();
-    }, 40);
+    };
+    if (Native.has && window.requestIdleCallback) this._refT = setTimeout(() => window.requestIdleCallback(run, { timeout:1500 }), 120);   // Android: only in idle time, never right after a swipe
+    else this._refT = setTimeout(run, 40);
   },
   // every PDF page is sized to fit the screen (both ways), centred in its own slot
   fitWrapper(w, p){
@@ -260,6 +263,7 @@ const Pager = {
     idx = clamp(idx, 0, this.count - 1);
     const changed = idx !== this.idx || this.z !== 1;
     if (Annot.selecting && changed) Annot.cancelSelection();
+    this._dir = idx > this.idx ? 1 : idx < this.idx ? -1 : (this._dir || 1);
     this.idx = idx; this.place(animate !== false && changed);
     Reading.pos = this.firstWord(idx); Reading.lastActive = Date.now();
     Reading.updateProgressUI(); saveProgress(); this.label();
@@ -274,7 +278,7 @@ const Pager = {
     if (this.mode === "text"){ clearTimeout(this._wuT); this._wuT = setTimeout(() => { this.windowUpdate(); this.refine(); }, 30); if (!this._prT) this._prT = setTimeout(() => { this._prT = 0; const run = () => { try{ if (!this._moving) Reader.prune(); }catch(e){} }; if (window.requestIdleCallback) requestIdleCallback(run, { timeout:1500 }); else run(); }, 900); return; }
     // make sure the neighbours are painted before they slide in
     if (this.mode === "pdf"){
-      [this.idx, this.idx + 1, this.idx - 1].forEach(k => {
+      const d = this._dir || 1; (Native.has ? [this.idx, this.idx + d, this.idx - d, this.idx + 2 * d] : [this.idx, this.idx + 1, this.idx - 1]).forEach(k => {
         const w = Reader.pageWrappers[k + 1]; if (w && w.dataset.rendered !== "1") renderPageCanvas(w, k + 1);
       });
     }

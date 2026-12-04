@@ -133,6 +133,25 @@ const Reading = {
     const w1 = Reader.pageWrappers[1]; if (!w1) return 1;
     return clamp(this._firstPageBelow(this.topLine()), 1, Reader.totalPages || 1);
   },
+  // Android scroll mode: find words by bisecting PARAGRAPH rectangles (no per-word spans, so no mass
+  // materialisation + re-layout), then touch spans of just one paragraph.
+  _blkSearch(pred){   // first block whose rect satisfies pred(rect) (monotone), or blocks.length
+    const bl = Reader.blocks; let lo = 0, hi = bl.length - 1, ans = bl.length;
+    while (lo <= hi){ const mid = (lo + hi) >> 1; if (pred(bl[mid].p.getBoundingClientRect())){ ans = mid; hi = mid - 1; } else lo = mid + 1; }
+    return ans;
+  },
+  _inBlock(bk, pred){   // first word of block bk whose span rect satisfies pred, else -1
+    const B = Reader.blocks[bk]; if (!B) return -1;
+    if (!B.done) Reader._mat(B);
+    let lo = B.first, hi = B.first + B.n - 1, ans = -1;
+    while (lo <= hi){ const mid = (lo + hi) >> 1, s = Reader.words[mid]._s; if (!s){ hi = mid - 1; continue; } if (pred(s.getBoundingClientRect())){ ans = mid; hi = mid - 1; } else lo = mid + 1; }
+    return ans;
+  },
+  _fastWord(rectPred, blockPred){   // first word with rectPred true, using blockPred (same test on a paragraph's rect, true once the paragraph may contain it)
+    const b = this._blkSearch(blockPred); const bl = Reader.blocks;
+    for (let k = Math.max(0, b - 1); k <= b && k < bl.length; k++){ const w = this._inBlock(k, rectPred); if (w >= 0) return w; }
+    return b < bl.length ? bl[b].first : Reader.words.length - 1;
+  },
   measure(){
     if (!Reader.words.length) return null;
     if (Pager.on){
@@ -147,6 +166,9 @@ const Reading = {
       return { mode:"pdf", p, frac, i:this.wordForPageFrac(p, frac) };
     }
     let lo = 0, hi = Reader.words.length - 1, ans = Reader.words.length - 1;
+    if (Native.has && Reader.blocks.length){
+      ans = this._fastWord(r => r.bottom > line + 1, r => r.bottom > line + 1);
+    } else
     while (lo <= hi){
       const mid = (lo + hi) >> 1, s = Reader.words[mid].span; if (!s){ hi = mid - 1; continue; }
       if (s.getBoundingClientRect().bottom > line + 1){ ans = mid; hi = mid - 1; } else lo = mid + 1;
@@ -231,6 +253,8 @@ const Reading = {
       const a = this.measure(); let i = a ? a.i : 0, guard = 0;
       const limit = line + h * 0.94;
       let lo = i, hi = Reader.words.length - 1, ans = hi;
+      if (Native.has && Reader.blocks.length){ ans = Math.max(i, this._fastWord(r => r.top >= limit - 2, r => r.top >= limit - 2)); }
+      else
       while (lo <= hi){ const mid = (lo + hi) >> 1, s = Reader.words[mid].span; if (!s){ hi = mid - 1; continue; }
         if (s.getBoundingClientRect().top >= limit - 2){ ans = mid; hi = mid - 1; } else lo = mid + 1; }
       const s = Reader.words[ans].span; if (!s) return;

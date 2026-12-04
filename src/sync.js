@@ -140,7 +140,7 @@ const Sync = (() => {
     const cand=[]; for(const b of bases) for(let i=1;i<255;i++){ const ip=b+"."+i; if(!own.has(ip)) for(const pt of ports) cand.push(ip+":"+pt); }
     let found=null, next=0;
     const worker=async()=>{ while(!found && next<cand.length){ const a=cand[next++]; const j=await ping(a,700); if(j&&j.id===p.id){ found=a; } } };
-    await Promise.all(Array.from({length:40},worker));
+    await Promise.all(Array.from({length:Native.has?8:40},worker));
     return found;
   }
 
@@ -235,6 +235,7 @@ const Sync = (() => {
   async function tick(){
     if(autoBusy||running||!pref("auto")||(document.hidden&&!Native.desktop)) return;   // the Mac app keeps syncing with its window closed
     if(Date.now()-lastHostActivity<20000) return;   // the other device is already syncing with us
+    if(Native.has && ((typeof Pager!=="undefined" && (Pager._moving||Pager._touching)) || Date.now()-(Reading.lastActive||0)<4000)){ setTimeout(tick,6000); return; }   // never sync mid page-turn
     const list=Object.values(peers()); if(!list.length) return;
     autoBusy=true;
     try{

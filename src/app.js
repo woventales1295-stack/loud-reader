@@ -1282,6 +1282,15 @@ const Reader = {
     const L=this._matList; if(!L || L.length<70) return;
     const paged=typeof Pager!=="undefined" && Pager.on, W=window.innerWidth, H=window.innerHeight;
     const keep=[]; let drop=0; const limit=L.length-40;
+    if (Native.has && !paged && this.blocks.length){   // Android scroll: two paragraph bisections instead of measuring every paragraph
+      const H2=window.innerHeight; const lo=Math.max(0,Reading._blkSearch(r=>r.bottom>-2*H2)-1), hi=Reading._blkSearch(r=>r.top>3*H2);
+      for (let i=0;i<L.length;i++){
+        const B=L[i]; if(!B.done) continue;
+        const p=B.p;
+        if (i>=limit || (B.bi>=lo && B.bi<=hi) || !p.isConnected || p.querySelector('[class*="hl-"],.note-icon,.speaking,.sel-preview,.searchhit')) keep.push(B); else { this._unmat(B); drop++; }
+      }
+      this._matList=keep; return drop;
+    }
     for (let i=0;i<L.length;i++){
       const B=L[i]; if(!B.done) continue;
       if (i>=limit){ keep.push(B); continue; }
@@ -1357,7 +1366,7 @@ const Reader = {
     this._mio = new IntersectionObserver((entries)=>{
       if (typeof Pager!=="undefined" && Pager.on) return;   // paged mode creates spans on demand only (layout is expensive there)
       for (const e of entries){ if (e.isIntersecting){ const B=e.target._B; if (B) this._mat(B); } }
-    }, { root:$("#reader"), rootMargin:"250% 250% 250% 250%" });
+    }, { root:$("#reader"), rootMargin:Native.has?"130% 130% 130% 130%":"250% 250% 250% 250%" });
     const frag=document.createDocumentFragment(); this._figs=[];
     let lastPage=null;
     blocks.forEach((raw,bi)=>{
@@ -1377,7 +1386,7 @@ const Reader = {
       const p=el("p"); if(role!=="body") p.className="aux"; if(b.kind) p.classList.add("k-"+b.kind);
       const toks = hasWords ? b.words.map(w=>w.str) : b.text.split(/\s+/).filter(Boolean);
       if (!toks.length) return;
-      const bk=this.blocks.length, B={p, first:this.words.length, n:toks.length, done:false, kind:b.kind||""};
+      const bk=this.blocks.length, B={p, first:this.words.length, n:toks.length, done:false, kind:b.kind||"", bi:bk};
       this.blocks.push(B); p._B=B;
       const skip = role!=="body";
       for (let k=0;k<toks.length;k++) this.words.push(new TextWord(toks[k], skip, bk));
@@ -1557,6 +1566,7 @@ async function renderPageCanvas(wrapper, pageNum){
     const canvas = wrapper.querySelector("canvas");
     canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
     await page.render({canvasContext:canvas.getContext("2d"), viewport:vp}).promise;
+    if (Native.has){ try{ page.cleanup(); }catch(e){} }   // let pdf.js drop its per-page caches (they pile up over a long read)
     Reader.pageDisplayScale[pageNum] = displayScale;
     wrapper.dataset.rendered="1";
     if (typeof Annot!=="undefined") Annot.items.filter(a=>a.page===pageNum).forEach(a=>Annot.renderOne(a));
