@@ -1,7 +1,5 @@
 import Cocoa
 import WebKit
-import Network
-import ServiceManagement
 
 let selfTest = ProcessInfo.processInfo.environment["LR_SELFTEST"] == "1"
 
@@ -15,8 +13,6 @@ let shimJS = """
     beginSave:(name,reuse)=>post({op:'begin',name:name,reuse:!!reuse}),
     write:(id,u8)=>post({op:'write',id:id,b64:b64(u8)}),
     finish:(id)=>post({op:'finish',id:id}), abort:(id)=>post({op:'abort',id:id}), reveal:(p)=>post({op:'reveal',path:p}),
-    setBackground:(on)=>post({op:'setBackground',on:!!on}),
-    syncStart:()=>post({op:'syncStart'}), syncStop:()=>post({op:'syncStop'}),
     onOpenFile:(f)=>{ cb=f; while(q.length) f.apply(null,q.shift()); }};
   window.__lrOpen=async(path,name,size)=>{
     const parts=[]; const STEP=4194304;
@@ -37,12 +33,7 @@ try {
   await L.importFiles([new File(['hello world '.repeat(300)], 't.txt')], { silent: true });
   r.docs = (await L.DB.allDocs()).length;
   const res = await L.Backup.make(); r.backup = res.results.map(x => x.uri + ':' + x.size);
-  const h = await L.Sync.startPairing(); r.host = h.addrs;
-  const ping = await (await fetch('http://127.0.0.1:' + h.port + '/ping')).json(); r.ping = ping.ok === true;
-  const stt = await (await fetch('http://127.0.0.1:' + h.port + '/state?c=' + h.code)).json(); r.sync = stt.docs.length;
-  const denied = await fetch('http://127.0.0.1:' + h.port + '/state?c=000000'); r.denied = denied.status;
-  L.Sync.stopPairing();
-  r.ok = r.app && r.desktop && r.idb === true && r.docs >= 1 && r.backup.length > 0 && r.ping === true && r.sync >= 1 && r.denied === 403;
+  r.ok = r.app && r.desktop && r.idb === true && r.docs >= 1 && r.backup.length > 0;
 } catch (e) { r.err = String(e && e.message || e); r.ok = false; }
 return JSON.stringify(r);
 """
@@ -53,117 +44,6 @@ func jsStr(_ s: String) -> String {
     return String(t.dropFirst().dropLast())
 }
 
-// Small HTTP/1.1 server (text in, text out) for Wi-Fi sync. Requests are forwarded to the page's JavaScript.
-final class SyncServer {
-    private var listener: NWListener?
-    private let q = DispatchQueue(label: "lr.sync")
-    var forward: ((String, String, String, @escaping (Int, String) -> Void) -> Void)?
-
-    func start(_ done: @escaping (Int?) -> Void) {
-        stop()
-        attempt(fixed: true, done)
-    }
-
-    private func attempt(fixed: Bool, _ done: @escaping (Int?) -> Void) {
-        var l: NWListener?
-        if fixed, let p = NWEndpoint.Port(rawValue: 8765) { l = try? NWListener(using: .tcp, on: p) } else { l = try? NWListener(using: .tcp) }
-        guard let lis = l else { if fixed { attempt(fixed: false, done) } else { done(nil) }; return }
-        listener = lis
-        var fired = false
-        lis.stateUpdateHandler = { [weak self] st in
-            switch st {
-            case .ready:
-                if !fired { fired = true; done(Int(lis.port?.rawValue ?? 0)) }
-            case .failed:
-                lis.cancel()
-                if !fired { fired = true; if fixed { self?.attempt(fixed: false, done) } else { done(nil) } }
-            default: break
-            }
-        }
-        lis.newConnectionHandler = { [weak self] c in self?.accept(c) }
-        lis.start(queue: q)
-    }
-
-    func stop() { listener?.cancel(); listener = nil }
-
-    static func localIPs() -> [String] {
-        var out: [String] = []
-        var ifa: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifa) == 0, let first = ifa else { return out }
-        defer { freeifaddrs(ifa) }
-        var p: UnsafeMutablePointer<ifaddrs>? = first
-        while let cur = p {
-            let f = Int32(cur.pointee.ifa_flags)
-            if let sa = cur.pointee.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET), (f & IFF_UP) != 0, (f & IFF_LOOPBACK) == 0 {
-                var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                if getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
-                    let ip = String(cString: host)
-                    let parts = ip.split(separator: ".").compactMap { Int($0) }
-                    if parts.count == 4, parts[0] == 10 || (parts[0] == 172 && (16...31).contains(parts[1])) || (parts[0] == 192 && parts[1] == 168) { out.append(ip) }
-                }
-            }
-            p = cur.pointee.ifa_next
-        }
-        return out
-    }
-
-    private func accept(_ c: NWConnection) {
-        c.start(queue: q)
-        var buf = Data()
-        func more() {
-            c.receive(minimumIncompleteLength: 1, maximumLength: 262144) { [weak self] data, _, done, err in
-                guard let self = self else { c.cancel(); return }
-                if let d = data { buf.append(d) }
-                if let req = self.parse(buf) { self.handle(c, req); return }
-                if buf.count > 17 * 1024 * 1024 || done || err != nil { c.cancel(); return }
-                more()
-            }
-        }
-        more()
-    }
-
-    private func parse(_ buf: Data) -> (String, String, String)? {
-        guard let r = buf.range(of: Data("\r\n\r\n".utf8)) else { return nil }
-        let head = String(decoding: buf[buf.startIndex..<r.lowerBound], as: UTF8.self)
-        let lines = head.components(separatedBy: "\r\n")
-        let parts = (lines.first ?? "").split(separator: " ")
-        guard parts.count >= 2 else { return ("BAD", "/", "") }
-        var len = 0
-        for l in lines.dropFirst() { let kv = l.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }; if kv.count == 2, kv[0].lowercased() == "content-length" { len = Int(kv[1]) ?? 0 } }
-        let body = buf[r.upperBound...]
-        if body.count < len { return nil }
-        return (String(parts[0]), String(parts[1]), String(decoding: body.prefix(len), as: UTF8.self))
-    }
-
-    private func handle(_ c: NWConnection, _ req: (String, String, String)) {
-        if req.0 == "OPTIONS" { respond(c, 204, ""); return }
-        if req.0 == "BAD" { respond(c, 400, ""); return }
-        guard let fwd = forward else { respond(c, 503, "{}"); return }
-        fwd(req.0, req.1, req.2) { [weak self] st, tx in self?.respond(c, st, tx) }
-    }
-
-    private func respond(_ c: NWConnection, _ status: Int, _ text: String) {
-        let b = Data(text.utf8)
-        let reason = status == 200 ? "OK" : (status == 204 ? "No Content" : "Error")
-        let head = "HTTP/1.1 \(status) \(reason)\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \(b.count)\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Allow-Private-Network: true\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
-        var out = Data(head.utf8); out.append(b)
-        c.send(content: out, completion: .contentProcessed { _ in c.cancel() })
-    }
-}
-
-enum SyncLogin {
-    static var isOn: Bool { if #available(macOS 13.0, *) { return SMAppService.mainApp.status == .enabled } else { return false } }
-    /// Opens BuX at login while background syncing is on. Returns a short status the page can show.
-    static func set(_ on: Bool) -> String {
-        guard #available(macOS 13.0, *) else { return "" }
-        do {
-            if on { if SMAppService.mainApp.status != .enabled { try SMAppService.mainApp.register() } }
-            else if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-        } catch { return "login-item-failed" }
-        return SMAppService.mainApp.status == .requiresApproval ? "needs-approval" : ""
-    }
-}
-
 final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply {
     var window: NSWindow!
     var web: WKWebView!
@@ -172,18 +52,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     var lastDir: URL?
     var pending: [URL] = []
     var pageReady = false
-    let sync = SyncServer()
 
     func applicationDidFinishLaunching(_ n: Notification) {
         buildMenu()
-        sync.forward = { [weak self] method, target, body, reply in
-            DispatchQueue.main.async {
-                guard let self = self else { reply(503, "{}"); return }
-                self.web.callAsyncJavaScript("return await window.__lrSyncHandle(m, t, b)", arguments: ["m": method, "t": target, "b": body], in: nil, in: .page) { result in
-                    if case .success(let v) = result, let arr = v as? [Any], arr.count == 2, let st = (arr[0] as? NSNumber)?.intValue, let tx = arr[1] as? String { reply(st, tx) } else { reply(500, "{}") }
-                }
-            }
-        }
         let conf = WKWebViewConfiguration()
         let ucc = WKUserContentController()
         ucc.addUserScript(WKUserScript(source: shimJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -201,19 +72,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         window.contentView = web
         window.setFrameAutosaveName("LoudReaderMain")
         if !window.setFrameUsingName("LoudReaderMain") { window.center() }
-        // started by the login item a moment after boot: stay in the background, the Dock icon opens the window
-        let atLogin = !selfTest && keepRunning && ProcessInfo.processInfo.systemUptime < 240 && SyncLogin.isOn
-        if !atLogin { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
-        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep], reason: "BuX keeps your devices in sync")
+        window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         let page = Bundle.main.resourceURL!.appendingPathComponent("app/index.html")
         web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
         if selfTest { DispatchQueue.main.asyncAfter(deadline: .now() + 150) { print("SELFTEST timeout"); exit(2) } }
     }
 
-    // With a paired device, closing the window keeps BuX running so it can keep syncing (Cmd+Q quits for real).
-    var keepRunning: Bool { UserDefaults.standard.object(forKey: "keepRunning") as? Bool ?? true }
-    var activity: NSObjectProtocol?
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { selfTest ? false : !keepRunning }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
         return true
@@ -238,20 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 case .success(let v):
                     let s = (v as? String) ?? "nil"
                     print("SELFTEST " + s)
-                    if !s.contains("\"ok\":true") { exit(1) }
-                    // with the window hidden (closed to the background) the page must keep running and answering the sync server
-                    self.window.orderOut(nil)
-                    let js = "const h = await window.__LoudReader.Sync.startPairing(); await new Promise(r => setTimeout(r, 12000)); const j = await (await fetch('http://127.0.0.1:' + h.port + '/ping')).json(); window.__LoudReader.Sync.stopPairing(); return JSON.stringify({bg: j.ok === true, hidden: document.hidden});"
-                    self.web.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { r2 in
-                        switch r2 {
-                        case .success(let v2):
-                            let t = (v2 as? String) ?? "nil"
-                            print("SELFTEST_HIDDEN " + t)
-                            exit(t.contains("\"bg\":true") ? 0 : 1)
-                        case .failure(let e2):
-                            print("SELFTEST_HIDDEN failure \(e2)"); exit(1)
-                        }
-                    }
+                    fflush(stdout); exit(s.contains("\"ok\":true") ? 0 : 1)
                 case .failure(let e):
                     print("SELFTEST failure \(e)")
                     exit(1)
@@ -327,20 +179,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 saves[id] = nil; try? s.handle.close(); try? FileManager.default.removeItem(atPath: s.path)
             }
             replyHandler(true, nil)
-        case "syncStart":
-            sync.start { port in
-                DispatchQueue.main.async {
-                    guard let p = port else { replyHandler("{}", nil); return }
-                    let ips = SyncServer.localIPs().map { "\"\($0)\"" }.joined(separator: ",")
-                    replyHandler("{\"port\":\(p),\"ips\":[\(ips)]}", nil)
-                }
-            }
-        case "setBackground":
-            let on = (m["on"] as? Bool) ?? false
-            UserDefaults.standard.set(on, forKey: "keepRunning")
-            replyHandler(SyncLogin.set(on), nil)
-        case "syncStop":
-            sync.stop(); replyHandler(true, nil)
         case "reveal":
             if let p = m["path"] as? String { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: p)]) }
             replyHandler(true, nil)

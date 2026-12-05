@@ -271,30 +271,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         }
     }
 
-    private static class SyncWait { final CountDownLatch latch = new CountDownLatch(1); int status = 504; String text = "{\"error\":\"timed out\"}"; }
-    private SyncServer syncServer;
-    private final AtomicInteger syncSeq = new AtomicInteger();
-    private final ConcurrentHashMap<Integer, SyncWait> syncWaits = new ConcurrentHashMap<Integer, SyncWait>();
-    private final ConcurrentHashMap<Integer, String> syncBodies = new ConcurrentHashMap<Integer, String>();
-
-    /** Runs on a server thread: hands the request to the page's JavaScript and waits for its reply. */
-    static volatile boolean active = false;   // true while the app is on screen (the background job skips itself then)
-    private volatile boolean appPaused = false;
-
-    private SyncServer.Reply syncForward(String method, String target, String body) {
-        if (appPaused) return new SyncServer.Reply(503, "{\"error\":\"app in background\"}");
-        final int id = syncSeq.incrementAndGet();
-        SyncWait w = new SyncWait();
-        syncWaits.put(id, w);
-        if (body != null && body.length() > 0) syncBodies.put(id, body);
-        final String js = "window.__lrSyncDispatch&&window.__lrSyncDispatch(" + id + ",'" + method.replaceAll("[^A-Z]", "") + "'," + jsQuote(target) + ")";
-        runOnUiThread(new Runnable() { public void run() { if (webView != null) webView.evaluateJavascript(js, null); } });
-        try { w.latch.await(120, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
-        syncWaits.remove(id);
-        syncBodies.remove(id);
-        return new SyncServer.Reply(w.status, w.text);
-    }
-
     private static String jsQuote(String t) {
         StringBuilder sb = new StringBuilder("\"");
         for (int i = 0; i < t.length(); i++) {
@@ -527,61 +503,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
             } catch (Exception e) {
                 return false;
             }
-        }
-
-        @JavascriptInterface
-        public String syncStart() {
-            try {
-                if (syncServer == null) {
-                    syncServer = new SyncServer(new SyncServer.Handler() {
-                        public SyncServer.Reply handle(String method, String target, String body) { return syncForward(method, target, body); }
-                    });
-                }
-                int port = syncServer.start();
-                StringBuilder sb = new StringBuilder("{\"port\":" + port + ",\"ips\":[");
-                List<String> ips = SyncServer.localIps();
-                for (int i = 0; i < ips.size(); i++) { if (i > 0) sb.append(','); sb.append('"').append(ips.get(i)).append('"'); }
-                return sb.append("]}").toString();
-            } catch (Throwable t) { return "{}"; }
-        }
-
-        @JavascriptInterface
-        public void syncStop() { if (syncServer != null) syncServer.stop(); }
-
-        @JavascriptInterface
-        public String localIps() {
-            StringBuilder sb = new StringBuilder("[");
-            List<String> ips = SyncServer.localIps();
-            for (int i = 0; i < ips.size(); i++) { if (i > 0) sb.append(','); sb.append('"').append(ips.get(i)).append('"'); }
-            return sb.append("]").toString();
-        }
-
-        @JavascriptInterface
-        public void setBackgroundSync(boolean on) {
-            try {
-                android.app.job.JobScheduler js = (android.app.job.JobScheduler) getSystemService(Context.JOB_SCHEDULER_SERVICE);
-                if (on) {
-                    if (js.getPendingJob(4711) == null) {
-                        android.app.job.JobInfo info = new android.app.job.JobInfo.Builder(4711, new android.content.ComponentName(MainActivity.this, SyncJob.class))
-                            .setRequiredNetworkType(android.app.job.JobInfo.NETWORK_TYPE_UNMETERED)
-                            .setPeriodic(15 * 60 * 1000L)
-                            .setPersisted(true)
-                            .build();
-                        js.schedule(info);
-                    }
-                } else {
-                    js.cancel(4711);
-                }
-            } catch (Throwable ignored) { }
-        }
-
-        @JavascriptInterface
-        public String syncBody(int id) { String b = syncBodies.remove(id); return b == null ? "" : b; }
-
-        @JavascriptInterface
-        public void syncReply(int id, int status, String text) {
-            SyncWait w = syncWaits.get(id);
-            if (w != null) { w.status = status; w.text = text == null ? "" : text; w.latch.countDown(); }
         }
 
         @JavascriptInterface
@@ -827,8 +748,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     @Override
     protected void onResume() {
         super.onResume();
-        appPaused = false;
-        active = true;
         if (webView != null) webView.onResume();
     }
 
@@ -883,8 +802,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     @Override
     protected void onPause() {
         super.onPause();
-        appPaused = true;
-        active = false;
         if (webView != null) webView.onPause();
     }
 
@@ -893,7 +810,6 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         if (tts != null) { tts.stop(); tts.shutdown(); tts = null; }
         try { if (saveOut != null) saveOut.close(); } catch (Exception e) { }
         try { if (curImportStream != null) curImportStream.close(); } catch (Exception e) { }
-        try { if (syncServer != null) syncServer.stop(); } catch (Exception e) { }
         if (webView != null) { webView.destroy(); webView = null; }
         super.onDestroy();
     }

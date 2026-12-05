@@ -109,9 +109,7 @@ const dlgChoose=async(title,choices)=>{ const r=await dlg({title,choices,hideOk:
 /* ---------- native bridge helpers (no-ops outside the Android wrapper) ---------- */
 const Native = {
   has: typeof AndroidBridge!=="undefined",
-  get bg(){ try{ return this.has && typeof AndroidBridge.isBackground==="function" && !!AndroidBridge.isBackground(); }catch(e){ return false; } },   // the invisible page the phone starts for background sync
-  localIps(){ try{ return this.has && typeof AndroidBridge.localIps==="function" ? JSON.parse(AndroidBridge.localIps()) : []; }catch(e){ return []; } },
-  async setBackground(on){ try{ if(this.has && typeof AndroidBridge.setBackgroundSync==="function") AndroidBridge.setBackgroundSync(!!on); else if(this.desktop && DesktopBridge.setBackground) return await DesktopBridge.setBackground(!!on); }catch(e){} return ""; },
+  get bg(){ return false; },
   desktop: typeof DesktopBridge!=="undefined",   // macOS (Electron) build
   keepOn(on){ try{ if(this.has) AndroidBridge.setKeepScreenOn(!!on); }catch(e){} },
   // Saves a Blob. Android: chunked base64 into Downloads/LoudReader (large single bridge
@@ -164,8 +162,6 @@ const Native = {
       abort(){ try{ AndroidBridge.abortSave(); }catch(e){} }
     };
   },
-  async syncStart(){ try{ if(this.has) return JSON.parse(AndroidBridge.syncStart()); if(this.desktop) return JSON.parse(await DesktopBridge.syncStart()); }catch(e){} return null; },
-  syncStop(){ try{ if(this.has) AndroidBridge.syncStop(); else if(this.desktop) DesktopBridge.syncStop(); }catch(e){} },
   open(uri, mime){ try{ if(this.desktop){ DesktopBridge.reveal(uri); return true; } return this.has && AndroidBridge.openUri(uri, mime); }catch(e){ return false; } },
   // Lets the user import a whole folder (with subfolders) from the device.
   // Resolves to an array of {id,name,path,size} (path includes the picked
@@ -252,12 +248,7 @@ const DB = (() => {
     getDoc:(id)=>run("docs","readonly",s=>s.get(id)),
     allDocs:()=>run("lib","readonly",s=>s.getAll()),
     async delDoc(id){ const db=await open(); return new Promise((res,rej)=>{ const tx=db.transaction(["docs","lib"],"readwrite");
-      tx.objectStore("docs").delete(id); tx.objectStore("lib").delete(id); tx.oncomplete=()=>{ this.tomb("docs",id).catch(()=>{}); res(); }; tx.onerror=()=>rej(tx.error); }); },
-    tomb(kind,id){   // remembers deletions so Wi-Fi sync can tell "deleted here" from "never had it"
-      const job=async()=>{ const cur=(await this.getMeta("__tomb__"))||{id:"__tomb__",docs:{},ann:{},ink:{}}; (cur[kind]=cur[kind]||{})[id]=Date.now(); await run("meta","readwrite",s=>s.put(cur)); };
-      const r=(this._tq||Promise.resolve()).then(job,job); this._tq=r.catch(()=>{}); return r; },
-    untomb(kind,id){ const job=async()=>{ const cur=await this.getMeta("__tomb__"); if(cur&&cur[kind]&&cur[kind][id]){ delete cur[kind][id]; await run("meta","readwrite",s=>s.put(cur)); } };
-      const r=(this._tq||Promise.resolve()).then(job,job); this._tq=r.catch(()=>{}); return r; },
+      tx.objectStore("docs").delete(id); tx.objectStore("lib").delete(id); tx.oncomplete=()=>res(); tx.onerror=()=>rej(tx.error); }); },
     getMeta:(id)=>run("meta","readonly",s=>s.get(id)), allMeta:()=>run("meta","readonly",s=>s.getAll()),
     delMeta:(id)=>run("meta","readwrite",s=>s.delete(id)),
     setMeta(id,patch){   // serialised: two overlapping read-modify-writes used to overwrite each other's fields (lost saved positions)
@@ -269,7 +260,7 @@ const DB = (() => {
     putParsed:(d)=>run("parsed","readwrite",s=>s.put(d)), getParsed:(id)=>run("parsed","readonly",s=>s.get(id)),
     delParsed:(id)=>run("parsed","readwrite",s=>s.delete(id)),
     putAnnotation:(a)=>run("annotations","readwrite",s=>s.put(a)),
-    delAnnotation(id,quiet){ if(!quiet) this.tomb("ann",id).catch(()=>{}); return run("annotations","readwrite",s=>s.delete(id)); },
+    delAnnotation(id){ return run("annotations","readwrite",s=>s.delete(id)); },
     async annotationsForDoc(docId){
       const db = await open();
       return new Promise((res,rej)=>{
@@ -283,7 +274,7 @@ const DB = (() => {
       return Promise.all(items.map(a=>this.delAnnotation(a.id,true)));
     },
     putInk:(s)=>run("ink","readwrite",st=>st.put(s)),
-    delInk(id,quiet){ if(!quiet) this.tomb("ink",id).catch(()=>{}); return run("ink","readwrite",st=>st.delete(id)); },
+    delInk(id){ return run("ink","readwrite",st=>st.delete(id)); },
     async inkForDoc(docId){
       const db = await open();
       return new Promise((res,rej)=>{
@@ -1282,7 +1273,7 @@ const Reader = {
     const L=this._matList; if(!L || L.length<70) return;
     const paged=typeof Pager!=="undefined" && Pager.on, W=window.innerWidth, H=window.innerHeight;
     const keep=[]; let drop=0; const limit=L.length-40;
-    if (Native.has && !paged && this.blocks.length){   // Android scroll: two paragraph bisections instead of measuring every paragraph
+    if (!paged && this.blocks.length){   // scroll mode: two paragraph bisections instead of measuring every paragraph
       const H2=window.innerHeight; const lo=Math.max(0,Reading._blkSearch(r=>r.bottom>-2*H2)-1), hi=Reading._blkSearch(r=>r.top>3*H2);
       for (let i=0;i<L.length;i++){
         const B=L[i]; if(!B.done) continue;
@@ -1366,7 +1357,7 @@ const Reader = {
     this._mio = new IntersectionObserver((entries)=>{
       if (typeof Pager!=="undefined" && Pager.on) return;   // paged mode creates spans on demand only (layout is expensive there)
       for (const e of entries){ if (e.isIntersecting){ const B=e.target._B; if (B) this._mat(B); } }
-    }, { root:$("#reader"), rootMargin:Native.has?"130% 130% 130% 130%":"250% 250% 250% 250%" });
+    }, { root:$("#reader"), rootMargin:"130% 130% 130% 130%" });
     const frag=document.createDocumentFragment(); this._figs=[];
     let lastPage=null;
     blocks.forEach((raw,bi)=>{
@@ -1566,7 +1557,7 @@ async function renderPageCanvas(wrapper, pageNum){
     const canvas = wrapper.querySelector("canvas");
     canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
     await page.render({canvasContext:canvas.getContext("2d"), viewport:vp}).promise;
-    if (Native.has){ try{ page.cleanup(); }catch(e){} }   // let pdf.js drop its per-page caches (they pile up over a long read)
+    try{ page.cleanup(); }catch(e){}   // let pdf.js drop its per-page caches (they pile up over a long read)
     Reader.pageDisplayScale[pageNum] = displayScale;
     wrapper.dataset.rendered="1";
     if (typeof Annot!=="undefined") Annot.items.filter(a=>a.page===pageNum).forEach(a=>Annot.renderOne(a));
@@ -1888,7 +1879,7 @@ const Backup = {
           i++; setStatus("Restoring… "+i+" of "+data.docs.length+" books"+(files.length>1?" (file "+(fi+1)+" of "+files.length+")":""));
           if(have.has(d.id)) continue;
           const blob=await getBlob("books/"+d.id); if(!blob) continue;
-          await DB.putDoc(Object.assign({},d,{blob})); DB.untomb("docs",d.id).catch(()=>{}); have.add(d.id); added++;
+          await DB.putDoc(Object.assign({},d,{blob})); have.add(d.id); added++;
           await new Promise(r=>setTimeout(r,0));
         }
         for(const m of data.meta){ if(mode==="merge" && m.id!==Theme.SETTINGS_ID){ const cur=await DB.getMeta(m.id); if(cur){ if((cur.readSecs||0)>=(m.readSecs||0)) continue; } } await DB.putOf("meta",m); }
@@ -3492,7 +3483,7 @@ if(Native.desktop){   // files opened from Finder ("Open With", double-click) or
   DesktopBridge.onOpenFile(async(name,bytes)=>{ try{ await importFiles([new File([bytes],name)],{silent:false}); }catch(e){} });
   document.documentElement.classList.add("desktop");
 }
-window.__LoudReader = { Sync, zipOpen, ensureZip, setMaxPart:(n)=>{MAX_PART=n;}, UI, Backup, GSearch, Dict, Theme, Pager, Reading, Settings, Follow, Reader, Speech, DB, UI, OCR, Shelf, Native, Annot, openDoc, importFiles, parseDoc, dlg };
+window.__LoudReader = { zipOpen, ensureZip, setMaxPart:(n)=>{MAX_PART=n;}, UI, Backup, GSearch, Dict, Theme, Pager, Reading, Settings, Follow, Reader, Speech, DB, UI, OCR, Shelf, Native, Annot, openDoc, importFiles, parseDoc, dlg };
 } /* end appInit */
 </script>
 </body>

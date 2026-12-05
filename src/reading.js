@@ -166,7 +166,7 @@ const Reading = {
       return { mode:"pdf", p, frac, i:this.wordForPageFrac(p, frac) };
     }
     let lo = 0, hi = Reader.words.length - 1, ans = Reader.words.length - 1;
-    if (Native.has && Reader.blocks.length){
+    if (Reader.blocks.length){
       ans = this._fastWord(r => r.bottom > line + 1, r => r.bottom > line + 1);
     } else
     while (lo <= hi){
@@ -253,7 +253,7 @@ const Reading = {
       const a = this.measure(); let i = a ? a.i : 0, guard = 0;
       const limit = line + h * 0.94;
       let lo = i, hi = Reader.words.length - 1, ans = hi;
-      if (Native.has && Reader.blocks.length){ ans = Math.max(i, this._fastWord(r => r.top >= limit - 2, r => r.top >= limit - 2)); }
+      if (Reader.blocks.length){ ans = Math.max(i, this._fastWord(r => r.top >= limit - 2, r => r.top >= limit - 2)); }
       else
       while (lo <= hi){ const mid = (lo + hi) >> 1, s = Reader.words[mid].span; if (!s){ hi = mid - 1; continue; }
         if (s.getBoundingClientRect().top >= limit - 2){ ans = mid; hi = mid - 1; } else lo = mid + 1; }
