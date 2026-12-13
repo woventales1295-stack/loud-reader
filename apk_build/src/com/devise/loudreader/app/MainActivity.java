@@ -94,9 +94,15 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         WebView.setWebContentsDebuggingEnabled(false);
 
         webView = new WebView(this);
-        webView.setSystemUiVisibility(
-            View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-        );
+        hideSystemBars();
+        // if the user swipes the bar back in, hide it again a moment later
+        getWindow().getDecorView().setOnSystemUiVisibilityChangeListener(new View.OnSystemUiVisibilityChangeListener() {
+            @Override public void onSystemUiVisibilityChange(int vis) {
+                if ((vis & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) == 0) {
+                    getWindow().getDecorView().postDelayed(new Runnable() { public void run() { hideSystemBars(); } }, 1800);
+                }
+            }
+        });
 
         webView.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
@@ -745,9 +751,26 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         filePathCallback = null;
     }
 
+    /** Immersive reading: no status bar and no bottom navigation bar; a swipe from the edge shows them briefly. */
+    private void hideSystemBars() {
+        try {
+            int f = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                  | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+            getWindow().getDecorView().setSystemUiVisibility(f);
+            if (webView != null) webView.setSystemUiVisibility(f);
+        } catch (Throwable ignored) { }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideSystemBars();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        hideSystemBars();
         if (webView != null) webView.onResume();
     }
 
