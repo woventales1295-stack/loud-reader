@@ -339,7 +339,14 @@ const Pager = {
   const curTx = () => { try{ const m = new DOMMatrixReadOnly(getComputedStyle(Pager.c()).transform); return [m.e, m.f]; }catch(e){ return [Pager.tx, Pager.ty]; } };
   const blockClick = () => { _suppressNextClick = true; clearTimeout(_suppressClickT); _suppressClickT = setTimeout(() => { _suppressNextClick = false; }, 350); };
 
+  // Stylus input is for drawing, never for turning/dragging the page: pen pointer events mark the window, touchType catches the rest.
+  const penNow = () => Date.now() - (Pager._penT || 0) < 1200;
+  const markPen = (e) => { if (e.pointerType === "pen") Pager._penT = Date.now(); };
+  rd.addEventListener("pointerdown", markPen, true); rd.addEventListener("pointermove", markPen, true);
+  const isPen = (e) => { if (penNow()) return true; const l = e.touches && e.touches.length ? e.touches : e.changedTouches; return !!(l && l[0] && l[0].touchType === "stylus"); };
+
   rd.addEventListener("touchstart", (e) => {
+    if (isPen(e)){ g = null; return; }
     Pager._touching = true;
     if (!Pager.on || SelDrag.mode || document.body.classList.contains("menuOpen")) return;
     // catching a page mid-slide freezes it right where it is
@@ -358,6 +365,7 @@ const Pager = {
   }, { passive:true });
 
   rd.addEventListener("touchmove", (e) => {
+    if (isPen(e)){ g = null; return; }
     if (!Pager.on || SelDrag.mode || document.body.classList.contains("menuOpen")) return;
     if (e.cancelable) e.preventDefault();
     if (pz && e.touches.length === 2){
@@ -393,6 +401,7 @@ const Pager = {
   }, { passive:false });
 
   const finish = (e) => {
+    if (isPen(e) && !pz){ g = null; return; }
     setTimeout(() => { Pager._touching = false; }, 350);
     if (!Pager.on){ g = null; pz = null; return; }
     if (pz){

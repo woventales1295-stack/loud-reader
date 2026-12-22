@@ -3259,7 +3259,7 @@ const Ink = {
   _wirePointerEvents(canvas, pageNum){
     const toDocPt=(e)=>{
       const rect=canvas.getBoundingClientRect();
-      const scale=Reader.pageDisplayScale[pageNum] || (rect.width/(Reader.pagePtWidth[pageNum]||612));
+      const scale=rect.width/(Reader.pagePtWidth[pageNum]||612);   // measured from the live rect, so it stays right while zoomed in flip mode
       return [(e.clientX-rect.left)/scale, (e.clientY-rect.top)/scale];
     };
     canvas.addEventListener("pointerdown",(e)=>{
