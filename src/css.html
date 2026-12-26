@@ -541,6 +541,14 @@
   .w.hl-yellow,.w.hl-green,.w.hl-pink,.w.hl-blue,.w.sel-preview{
     border-radius:0; padding:0 .17em; margin:0 -.17em;
     box-shadow:0 calc((var(--lh,1.8) - 1.2) * .5em) 0 0 var(--hlc), 0 calc((var(--lh,1.8) - 1.2) * -.5em) 0 0 var(--hlc)}
+  ::highlight(hl-yellow){background-color:#ffe066; color:#20160a}
+  ::highlight(hl-green){background-color:#8ce99a; color:#20160a}
+  ::highlight(hl-pink){background-color:#ffa8c5; color:#20160a}
+  ::highlight(hl-blue){background-color:#8ecdf7; color:#20160a}
+  ::highlight(hl-note){text-decoration:underline; text-decoration-color:#6a45ff; text-decoration-thickness:2px}
+  ::highlight(bux-sel){background-color:#cfc2ff; color:#20160a}
+  .speaking::highlight(hl-yellow),.speaking::highlight(hl-green),.speaking::highlight(hl-pink),.speaking::highlight(hl-blue),.searchhit::highlight(hl-yellow),.searchhit::highlight(hl-green),.searchhit::highlight(hl-pink),.searchhit::highlight(hl-blue){background-color:transparent; color:inherit}   /* the spoken word / search hit stays visible inside a highlight */
+  body.selDragging #annotToolbar{visibility:hidden}
   p.hlj{position:relative}
   p.hlj::after{content:""; position:absolute; left:0; right:0; top:100%; height:var(--ps,1em); background:var(--hlj); z-index:-1}
   p.hlj-yellow{--hlj:#ffe066} p.hlj-green{--hlj:#8ce99a} p.hlj-pink{--hlj:#ffa8c5} p.hlj-blue{--hlj:#8ecdf7} p.hlj-sel{--hlj:#cfc2ff}

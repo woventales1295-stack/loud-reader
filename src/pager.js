@@ -121,11 +121,12 @@ const Pager = {
     if (!chunks.length) open();
     chunks.forEach(ch => c.appendChild(ch.el));
     this.chunks = chunks; this.chunksFor = Reader.words;
+    HL.refreshAll();   // moving paragraphs collapses their painted ranges
   },
   unwrapChunks(){
     const c = this.c(); if (!this.chunks) return;
     this.chunks.forEach(ch => { const sec = ch.el; if (sec.parentNode === c){ while (sec.firstChild) c.insertBefore(sec.firstChild, sec); c.removeChild(sec); } });
-    this.chunks = null; this.chunksFor = null;
+    this.chunks = null; this.chunksFor = null; HL.refreshAll();
   },
   chunkOfWord(i){
     const ch = this.chunks; let lo = 0, hi = ch.length - 1, ans = 0;
@@ -247,8 +248,8 @@ const Pager = {
 
   /* ---------- moving ---------- */
   apply(animate){
-    if (animate){ this._moving = true; clearTimeout(this._mvT); this._mvT = setTimeout(() => { this._moving = false; }, 420); }
-    const c = this.c(); c.style.transition = animate ? "transform .34s cubic-bezier(.22,.8,.24,1)" : "none";
+    if (animate){ this._moving = true; clearTimeout(this._mvT); this._mvT = setTimeout(() => { this._moving = false; }, 320); }
+    const c = this.c(); c.style.transition = animate ? "transform .26s cubic-bezier(.2,.85,.25,1)" : "none";
     c.style.transform = "translate3d(" + this.tx + "px," + this.ty + "px,0) scale(" + this.z + ")";
   },
   place(animate){

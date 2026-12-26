@@ -565,6 +565,9 @@ const Reading = {
     }
     this.stopAuto(true);
     const w = window.innerWidth, x = e.clientX;
+    if (Annot.items.length && !(RS.tapZones && (x < w * 0.22 || x > w * 0.78))){   // tap on a highlight: its menu (page-turn edges keep turning)
+      const hi = wordIndexStrict(e); if (hi != null && Annot.openAt(hi)) return;
+    }
     if (RS.tapZones && x < w * 0.22){ this.pageTurn(-1); Follow.userScrolled(); return; }
     if (RS.tapZones && x > w * 0.78){ this.pageTurn(1); Follow.userScrolled(); return; }
     this.setChrome(this.chromeHidden());

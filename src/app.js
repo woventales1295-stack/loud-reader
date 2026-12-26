@@ -1267,6 +1267,7 @@ const Reader = {
     if (!B.done) return; B.done=false;
     for (let k=0;k<B.n;k++){ const w=this.words[B.first+k]; if (w) w._s=null; }
     this._plain(B);
+    HL.refresh(B);
     if (this._mio && !(typeof Pager!=="undefined" && Pager.on)) this._mio.observe(B.p);
   },
   prune(){
@@ -1300,6 +1301,7 @@ const Reader = {
       const w=words[B.first+k]; const span=el("span","w"+(B.f?fmtCls(B.f[k]):"")); span.textContent=w.text; span.dataset.i=B.first+k; w._s=span; frag.appendChild(span);
     }
     p.appendChild(frag);
+    HL.refresh(B);
     if (this._mio) this._mio.unobserve(p);
   },
   // horizontal position of a word measured from the left edge of #content, WITHOUT creating its
@@ -1348,7 +1350,7 @@ const Reader = {
     opts = opts || {};
     if (this._mio){ this._mio.disconnect(); this._mio=null; }
     const content=$("#content"); content.innerHTML="";
-    this.words=[]; this.sentStart=[]; this.sentEnd=[]; this.starts=[]; this.blocks=[]; this.blockWord=[]; this._matList=[];
+    HL.clear(); this.words=[]; this.sentStart=[]; this.sentEnd=[]; this.starts=[]; this.blocks=[]; this.blockWord=[]; this._matList=[];
     this.pageStartWord={}; this.totalPages=0; this.bodyWordCount=0;
     if (this._iio){ this._iio.disconnect(); this._iio=null; }
     this._iio = new IntersectionObserver((entries)=>{
@@ -1502,7 +1504,13 @@ const Reader = {
 
   wordIndexNearPoint(page, px, py){
     let best=null, bestDist=Infinity;
-    for (let i=0;i<this.words.length;i++){
+    let pi=this._pageIdx;
+    if (!pi || pi.words!==this.words || pi.n!==this.words.length){
+      pi=this._pageIdx={ words:this.words, n:this.words.length, m:new Map() };
+      for (let i=0;i<this.words.length;i++){ const pg=this.words[i].page; let r=pi.m.get(pg); if(!r) pi.m.set(pg,[i,i]); else r[1]=i; }
+    }
+    const span=pi.m.get(page); if(!span) return null;
+    for (let i=span[0];i<=span[1];i++){
       const w=this.words[i]; if (w.page!==page || w.x==null) continue;
       const dx=(w.x+w.w/2)-px, dy=(w.y+w.h/2)-py;
       const dist=dx*dx+dy*dy;
@@ -2877,6 +2885,7 @@ function wordIndexAtEvent(e){
   const hit = document.elementFromPoint(e.clientX, e.clientY);
   if (!hit) return null;
   if (Reader.mode==="text"){
+    if (HL.ok) return HL.wordAt(e.clientX, e.clientY, false);
     const span=hit.closest(".w"); if(!span) return null;
     return parseInt(span.dataset.i,10);
   }
@@ -2888,6 +2897,64 @@ function wordIndexAtEvent(e){
   const px=(e.clientX-rect.left)/scale, py=(e.clientY-rect.top)/scale;
   return Reader.wordIndexNearPoint(p, px, py);
 }
+
+/* Highlights and selection are PAINTED over plain text with the CSS Custom Highlight API: no per-word
+   elements, no layout, no class toggling across the book. Older WebViews fall back to the span classes. */
+const HL = {
+  ok: typeof CSS!=="undefined" && !!CSS.highlights && typeof Highlight!=="undefined" && !!document.caretRangeFromPoint,
+  sets:{}, byBlock:new Map(),
+  set(name){ let h=this.sets[name]; if(!h){ h=this.sets[name]=new Highlight(); h.priority = name==="bux-sel" ? 2 : (name==="hl-note" ? 1 : 0); CSS.highlights.set(name,h); } return h; },
+  offs(B){ if(!B.offs){ const o=new Int32Array(B.n); let acc=0; for(let k=0;k<B.n;k++){ o[k]=acc; acc+=Reader.words[B.first+k].text.length+1; } B.offs=o; } return B.offs; },
+  point(B, off, isStart){
+    const tw=document.createTreeWalker(B.p, NodeFilter.SHOW_TEXT); let n, acc=0, last=null;
+    while((n=tw.nextNode())){ const end=acc+n.length; if(isStart ? off<end : off<=end) return [n, off-acc]; acc=end; last=n; }
+    return last ? [last,last.length] : [B.p,0];
+  },
+  blockRange(B, s, e){   // words s..e, both inside block B
+    const o=this.offs(B), r=document.createRange();
+    const a=this.point(B, o[s-B.first], true), z=this.point(B, o[e-B.first]+Reader.words[e].text.length, false);
+    r.setStart(a[0],a[1]); r.setEnd(z[0],z[1]); return r;
+  },
+  paint(name, a, b){
+    const wa=Reader.words[a], wb=Reader.words[b]; if(!wa||!wb) return;
+    for(let bi=wa.b; bi<=wb.b; bi++){
+      const B=Reader.blocks[bi]; if(!B||!B.n) continue;
+      const s=Math.max(a,B.first), e=Math.min(b,B.first+B.n-1); if(e<s) continue;
+      const rec={name,s,e,r:this.blockRange(B,s,e)}; this.set(name).add(rec.r);
+      let l=this.byBlock.get(bi); if(!l) this.byBlock.set(bi,l=[]); l.push(rec);
+    }
+  },
+  // a paragraph's text nodes were replaced (spans made or dropped, or the paragraph moved): re-anchor its ranges
+  refresh(B){
+    const l=this.ok && this.byBlock.get(B.bi); if(!l) return;
+    for(const rec of l){ const h=this.set(rec.name); h.delete(rec.r); rec.r=this.blockRange(B,rec.s,rec.e); h.add(rec.r); }
+  },
+  refreshAll(){ if(!this.ok) return; for(const bi of this.byBlock.keys()){ const B=Reader.blocks[bi]; if(B) this.refresh(B); } },
+  clear(test){
+    if(!this.ok) return;
+    for(const [bi,l] of this.byBlock){
+      const keep=l.filter(rec=>{ if(!test || test(rec.name)){ this.set(rec.name).delete(rec.r); return false; } return true; });
+      if(keep.length) this.byBlock.set(bi,keep); else this.byBlock.delete(bi);
+    }
+  },
+  rect(i){
+    const w=Reader.words[i], B=w&&Reader.blocks[w.b]; if(!B) return null;
+    const r=this.blockRange(B,i,i); return r.getClientRects()[0] || null;
+  },
+  // word under a screen point, found from the caret position, so no spans are needed
+  wordAt(x, y, strict){
+    const h=document.elementFromPoint(x,y); const p=h&&h.closest&&h.closest("#content p"); const B=p&&p._B; if(!B||!B.n) return null;
+    const c=document.caretRangeFromPoint(x,y); if(!c||c.startContainer.nodeType!==3||!p.contains(c.startContainer)) return null;
+    const tw=document.createTreeWalker(p, NodeFilter.SHOW_TEXT); let n, off=0; while((n=tw.nextNode()) && n!==c.startContainer) off+=n.length; off+=c.startOffset;
+    const o=this.offs(B); let lo=0, hi=B.n-1, k=0; while(lo<=hi){ const m=(lo+hi)>>1; if(o[m]<=off){ k=m; lo=m+1; } else hi=m-1; }
+    if(!strict) return B.first+k;
+    for(const j of [k,k-1,k+1]){
+      if(j<0||j>=B.n) continue;
+      for(const rc of this.blockRange(B,B.first+j,B.first+j).getClientRects()) if(x>=rc.left-5 && x<=rc.right+5 && y>=rc.top-7 && y<=rc.bottom+7) return B.first+j;
+    }
+    return null;
+  }
+};
 
 const Annot = {
   items:[], selecting:false, startIdx:null, endIdx:null, _selPreviewEl:null,
@@ -2932,6 +2999,8 @@ const Annot = {
       elx.style.width=(bb.w*scale)+"px"; elx.style.height=(bb.h*scale)+"px";
       elx.style.outline="2px dashed #6a45ff";
       wrapper.appendChild(elx); this._selPreviewEl=elx;
+    } else if (HL.ok){
+      HL.paint("bux-sel",a,b); this._joinParas(a,b,"hlj-sel");
     } else {
       for(let i=a;i<=b;i++){ const w=Reader.words[i]; if(w&&w.span) w.span.classList.add("sel-preview"); }
       this._joinParas(a,b,"hlj-sel");
@@ -2939,6 +3008,11 @@ const Annot = {
   },
   // paint the gap between two paragraphs when a highlight runs from one into the next
   _joinParas(a,b,cls){
+    if (HL.ok){
+      const x=Reader.words[a], y=Reader.words[b]; if(!x||!y) return;
+      for(let bi=x.b; bi<y.b; bi++){ const B=Reader.blocks[bi]; if(B) B.p.classList.add("hlj",cls); }
+      return;
+    }
     let prev=null;
     for(let i=a;i<=b;i++){
       const w=Reader.words[i]; const sp=w && w.span; const p=sp && sp.parentNode && sp.parentNode.closest ? sp.parentNode.closest("p") : null;
@@ -2947,9 +3021,10 @@ const Annot = {
     }
   },
   _clearSelectionOverlay(){
-    document.querySelectorAll("p.hlj-sel").forEach(p=>p.classList.remove("hlj","hlj-sel"));
+    HL.clear(n=>n==="bux-sel");
+    document.getElementById("content").querySelectorAll("p.hlj-sel").forEach(p=>p.classList.remove("hlj-sel", ...(/hlj-(yellow|green|pink|blue)/.test(p.className)?[]:["hlj"])));
     if (this._selPreviewEl){ this._selPreviewEl.remove(); this._selPreviewEl=null; }
-    document.querySelectorAll(".w.sel-preview").forEach(s=>s.classList.remove("sel-preview"));
+    if (!HL.ok) document.querySelectorAll(".w.sel-preview").forEach(s=>s.classList.remove("sel-preview"));
   },
   _showToolbar(){ $("#annotToolbar").hidden=false; this._positionToolbar(); },
   // existing highlights/notes that the current selection touches
@@ -2958,11 +3033,12 @@ const Annot = {
     return this.items.filter(x=>x.startWord<=b && x.endWord>=a);
   },
   _positionToolbar(){
-    const bar=$("#annotToolbar"); if(bar.hidden) return;
+    const bar=$("#annotToolbar"); if(bar.hidden || document.body.classList.contains("selDragging")) return;   // the menu appears when the finger lifts
     $("#annotRemoveBtn").hidden=!this.overlapping().length;
     let rect=null;
     if (Reader.mode==="pdf" && this._selPreviewEl) rect=this._selPreviewEl.getBoundingClientRect();
-    else { const [,b]=this.range(); const w=Reader.words[b]; if(w&&w.span) rect=w.span.getBoundingClientRect(); }
+    else { const [x,y]=this.range(), f=wordClientRect(x), l=wordClientRect(y);   // clear the whole selection, not just its last word
+      if (f && l) rect={ top:Math.min(f.top,l.top), bottom:Math.max(f.bottom,l.bottom), left:Math.min(f.left,l.left), width:Math.max(f.right,l.right)-Math.min(f.left,l.left) }; }
     if (!rect) return;
     const barW=bar.offsetWidth||220, barH=bar.offsetHeight||48;
     const cs=getComputedStyle(document.documentElement), sat=parseFloat(cs.getPropertyValue("--sat"))||0;
@@ -2970,17 +3046,35 @@ const Annot = {
     let left=rect.left+rect.width/2-barW/2;
     left=Math.max(8,Math.min(left, window.innerWidth-barW-8));
     let top=rect.top-barH-10;
-    if (top<topMin){ top=rect.bottom+34; }                                   // no room above: go below the selection handles
+    if (top<topMin){ top=rect.bottom+44; }                                   // no room above: go below the selection handles
     top=Math.max(topMin, Math.min(top, window.innerHeight-barH-70));       // always fully on screen
     bar.style.left=left+"px"; bar.style.top=top+"px";
   },
 
+  exact(a,b){ return this.items.find(x=>x.startWord===a && x.endWord===b); },
+  // tapping a highlight selects it, which opens its menu (colour, note, copy, remove)
+  openAt(idx){
+    const x=this.items.find(y=>y.startWord<=idx && y.endWord>=idx); if(!x || !Reader.words[x.startWord] || !Reader.words[x.endWord]) return false;
+    this.startSelection(x.startWord); SelDrag.anchor=x.startWord; this.extendSelection(x.endWord); return true;
+  },
   async saveHighlight(color){
     const [a,b]=this.range(); if(b<a) return;
-    const id=crypto.randomUUID?crypto.randomUUID():String(Date.now()+Math.random());
-    const rec={ id, docId:UI.activeId, page:(Reader.words[a]?Reader.words[a].page:null), startWord:a, endWord:b, color, note:"", createdAt:Date.now() };
-    try{ await DB.putAnnotation(rec); }catch(e){}
-    this.items.push(rec); this.cancelSelection(); this.renderAll();
+    const newId=()=>crypto.randomUUID?crypto.randomUUID():String(Date.now()+Math.random());
+    const exact=this.exact(a,b);
+    let rec;
+    if (exact){ rec=Object.assign(exact,{ color, ut:Date.now() }); }   // recolour in place, note kept
+    else {
+      // overlapping or touching highlights of the same colour merge into one
+      const same=this.items.filter(x=>x.color===color && x.startWord<=b+1 && x.endWord>=a-1 && (Reader.mode!=="pdf" || x.page===Reader.words[a].page));
+      const s=Math.min(a, ...same.map(x=>x.startWord)), e=Math.max(b, ...same.map(x=>x.endWord));
+      rec={ id:newId(), docId:UI.activeId, page:(Reader.words[s]?Reader.words[s].page:null), startWord:s, endWord:e, color, note:same.map(x=>x.note).filter(Boolean).join("\n"), createdAt:Date.now() };
+      for (const x of same){ try{ await DB.delAnnotation(x.id); }catch(err){} }
+      this.items=this.items.filter(x=>!same.includes(x));
+      this.items.push(rec);
+    }
+    try{ await DB.putAnnotation(rec); }catch(err){}
+    try{ navigator.vibrate && navigator.vibrate(8); }catch(err){}
+    this.cancelSelection(); this.renderAll();
   },
   openNoteEditor(existing){
     const [selA,selB]=this.range();
@@ -3021,6 +3115,7 @@ const Annot = {
     document.querySelectorAll(".w.hl-yellow,.w.hl-green,.w.hl-pink,.w.hl-blue").forEach(s=>s.classList.remove("hl-yellow","hl-green","hl-pink","hl-blue"));
     document.querySelectorAll("p.hlj:not(.hlj-sel)").forEach(p=>p.classList.remove("hlj","hlj-yellow","hlj-green","hlj-pink","hlj-blue"));
     document.querySelectorAll(".note-icon").forEach(n=>n.remove());
+    HL.clear(n=>n!=="bux-sel");
     this.items.forEach(a=>this.renderOne(a));
   },
   renderOne(a){
@@ -3041,6 +3136,10 @@ const Annot = {
         marker.addEventListener("click",(e)=>{ e.stopPropagation(); Annot.openNoteEditor(a); });
         wrapper.appendChild(marker);
       }
+    } else if (HL.ok){
+      const end=Math.min(a.endWord, Reader.words.length-1);
+      HL.paint("hl-"+a.color, a.startWord, end); if (a.note) HL.paint("hl-note", a.startWord, end);
+      this._joinParas(a.startWord, end, "hlj-"+a.color);
     } else {
       for(let i=a.startWord;i<=a.endWord;i++){ const w=Reader.words[i]; if(w&&w.span) w.span.classList.add("hl-"+a.color); }
       this._joinParas(a.startWord,a.endWord,"hlj-"+a.color);
@@ -3057,7 +3156,7 @@ const Annot = {
   }
 };
 
-let _lpTimer=null, _lpStartX=0, _lpStartY=0, _lpFired=false, _suppressNextClick=false, _suppressClickT=null;
+let _lpDown=false, _lpTimer=null, _lpStartX=0, _lpStartY=0, _lpFired=false, _suppressNextClick=false, _suppressClickT=null;
 const LP_MS=300, LP_MOVE_TOL=18;   // hold time before the highlight toolbar appears; tolerance so finger jitter doesn't cancel the hold
 function suppressNextClick(){
   _suppressNextClick=true;
@@ -3072,6 +3171,7 @@ function suppressNextClick(){
 // strict hit-test: a press must be ON a word (or within a hair of one), never on blank space
 function wordIndexStrict(e){
   if (Reader.mode==="text"){
+    if (HL.ok) return HL.wordAt(e.clientX, e.clientY, true);
     Reader.matAtPoint(e.clientX, e.clientY);
     for (const dx of [0,-5,5]){
       const hit=document.elementFromPoint(e.clientX+dx, e.clientY); const sp=hit&&hit.closest&&hit.closest(".w");
@@ -3089,7 +3189,7 @@ function wordIndexStrict(e){
 }
 function wordClientRect(i){
   const w=Reader.words[i]; if(!w) return null;
-  if (Reader.mode==="text") return w.span ? w.span.getBoundingClientRect() : null;
+  if (Reader.mode==="text") return HL.ok ? HL.rect(i) : (w.span ? w.span.getBoundingClientRect() : null);
   const wr=Reader.pageWrappers[w.page]; if(!wr||w.x==null) return null;
   const cv=wr.querySelector("canvas"); const rc=(cv||wr).getBoundingClientRect();
   const sc=rc.width/(Reader.pagePtWidth[w.page]||612);
@@ -3104,8 +3204,8 @@ const SelDrag = {
       h.addEventListener("pointerdown",(e)=>{ e.preventDefault(); e.stopPropagation();
         const [lo,hi]=Annot.range(); this.anchor = (k==="a") ? hi : lo; this.mode="handle"; this.pid=e.pointerId;
         try{ h.setPointerCapture(e.pointerId); }catch(_){}
-        this.x=e.clientX; this.y=e.clientY; });
-      h.addEventListener("pointermove",(e)=>{ if(this.mode!=="handle") return; this.x=e.clientX; this.y=e.clientY-26; this.move(); });
+        document.body.classList.add("selDragging"); this.x=e.clientX; this.y=e.clientY; });
+      h.addEventListener("pointermove",(e)=>{ if(this.mode!=="handle") return; this.x=e.clientX; this.y=e.clientY-26; this.queue(); });
       const up=()=>{ if(this.mode==="handle") this.end(); };
       h.addEventListener("pointerup",up); h.addEventListener("pointercancel",up);
       return h; });
@@ -3119,24 +3219,27 @@ const SelDrag = {
     const put=(h,r,x)=>{ if(!r || r.bottom<rr.top || r.top>rr.bottom){ h.hidden=true; return; } h.hidden=false; h.style.left=(x-14)+"px"; h.style.top=(r.bottom-2)+"px"; };
     put(this.handles[0],r1,r1?r1.left:0); put(this.handles[1],r2,r2?r2.right:0);
   },
+  queue(){ if(this._raf) return; this._raf=requestAnimationFrame(()=>{ this._raf=0; if(this.mode) this.move(); }); },
   move(){
     const e={clientX:this.x, clientY:this.y};
     let idx=wordIndexAtEvent(e);
     if (idx==null && Reader.mode==="text"){ for(const dx of [-8,8,-16,16]){ idx=wordIndexAtEvent({clientX:this.x+dx,clientY:this.y}); if(idx!=null) break; } }
-    if (idx!=null){ Annot.startIdx=this.anchor; Annot.extendSelection(idx); this.position(); }
+    if (idx!=null && (idx!==Annot.endIdx || this.anchor!==Annot.startIdx)){ Annot.startIdx=this.anchor; Annot.extendSelection(idx); }
     const rr=$("#reader").getBoundingClientRect();
     this.edge = this.y<rr.top+80 ? -1 : (this.y>rr.bottom-80 ? 1 : 0);
     if (this.edge && !this.scrollT && !Pager.on) this.scrollT=setInterval(()=>{ if(!this.edge||!this.mode){ clearInterval(this.scrollT); this.scrollT=0; return; }
       $("#reader").scrollTop += this.edge*14; this.move(); }, 30);
   },
   end(){
+    if(this._raf){ cancelAnimationFrame(this._raf); this._raf=0; this.move(); }
+    document.body.classList.remove("selDragging");
     this.mode=null; this.edge=0; clearInterval(this.scrollT); this.scrollT=0; suppressNextClick(); this.position();
     if (Annot.selecting) Annot._positionToolbar();
   }
 };
 Annot.reposition=function(){ SelDrag.position(); };
 { const _cs=Annot.cancelSelection, _ss=Annot.startSelection, _es=Annot.extendSelection;
-  Annot.cancelSelection=function(){ _cs.call(this); SelDrag.mode=null; SelDrag.position(); };
+  Annot.cancelSelection=function(){ _cs.call(this); SelDrag.mode=null; document.body.classList.remove("selDragging"); SelDrag.position(); };
   Annot.startSelection=function(i){ _ss.call(this,i); SelDrag.position(); };
   Annot.extendSelection=function(i){ _es.call(this,i); SelDrag.position(); }; }
 
@@ -3146,23 +3249,26 @@ $("#content").addEventListener("pointerdown",(e)=>{
   if (!e.isPrimary){ clearTimeout(_lpTimer); _lpTimer=null; return; }   // second finger = pinch, not a press
   _lpFired=false; _lpStartX=e.clientX; _lpStartY=e.clientY; SelDrag.x=e.clientX; SelDrag.y=e.clientY;
   clearTimeout(_lpTimer);
-  _lpTimer=setTimeout(()=>{
+  _lpDown=true;
+  _lpTimer=setTimeout(async()=>{
     _lpTimer=null;
+    if (Reader.lazy){ _lpFired=true; if (!(await ensureText())) return; }   // PDF text is read on first use
     const idx=wordIndexStrict({clientX:_lpStartX, clientY:_lpStartY});
     if (idx==null) return;                          // pressed blank space: do nothing at all
     _lpFired=true;
     if (Annot.selecting) Annot.cancelSelection();
-    Annot.startSelection(idx); SelDrag.anchor=idx; SelDrag.mode="new";
+    document.body.classList.add("selDragging"); Annot.startSelection(idx); SelDrag.anchor=idx; SelDrag.mode="new";
+    if (!_lpDown) SelDrag.end();   // the finger lifted while the text was being read
     try{ navigator.vibrate && navigator.vibrate(12); }catch(_){}
   }, LP_MS);
 });
 $("#content").addEventListener("pointermove",(e)=>{
-  if (SelDrag.mode==="new"){ SelDrag.x=e.clientX; SelDrag.y=e.clientY; SelDrag.move(); return; }
+  if (SelDrag.mode==="new"){ SelDrag.x=e.clientX; SelDrag.y=e.clientY; SelDrag.queue(); return; }
   if (!_lpTimer) return;
   if (Math.hypot(e.clientX-_lpStartX, e.clientY-_lpStartY) > LP_MOVE_TOL){ clearTimeout(_lpTimer); _lpTimer=null; }
 });
-const _lpCancel=()=>{ clearTimeout(_lpTimer); _lpTimer=null; if(SelDrag.mode==="new") SelDrag.end(); };
-$("#content").addEventListener("pointerup",()=>{ clearTimeout(_lpTimer); _lpTimer=null; if (SelDrag.mode==="new") SelDrag.end(); else if (_lpFired) suppressNextClick(); });
+const _lpCancel=()=>{ _lpDown=false; clearTimeout(_lpTimer); _lpTimer=null; if(SelDrag.mode==="new") SelDrag.end(); };
+$("#content").addEventListener("pointerup",()=>{ _lpDown=false; clearTimeout(_lpTimer); _lpTimer=null; if (SelDrag.mode==="new") SelDrag.end(); else if (_lpFired) suppressNextClick(); });
 $("#content").addEventListener("pointercancel",_lpCancel);
 $("#reader").addEventListener("scroll",()=>{ if(Annot.selecting) SelDrag.position(); },{passive:true});
 // while dragging a selection the page must not scroll under the finger
@@ -3172,7 +3278,7 @@ $("#content").addEventListener("contextmenu",(e)=>e.preventDefault());
 $("#annotToolbar").querySelectorAll(".swatch").forEach(btn=>{
   btn.addEventListener("click",()=>Annot.saveHighlight(btn.dataset.color));
 });
-$("#annotNoteBtn").onclick=()=>{ $("#annotToolbar").hidden=true; Annot.openNoteEditor(null); };
+$("#annotNoteBtn").onclick=()=>{ $("#annotToolbar").hidden=true; const [a,b]=Annot.range(); Annot.openNoteEditor(Annot.exact(a,b)||null); };
 $("#annotCancelBtn").onclick=()=>Annot.cancelSelection();
 $("#annotRemoveBtn").onclick=async()=>{
   const hit=Annot.overlapping(); if(!hit.length) return;
