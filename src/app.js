@@ -2285,7 +2285,7 @@ const Shelf = {
       const li=el("li","bk fold"); li.title=f.name; li.style.setProperty("--h",hueOf(f.name));
       const n=docs.filter(d=>folderOf(d)===f.id).length+folders.filter(x=>x.parent===f.id).length;
       const cv=el("div","cover"); const sp=el("div","spines"); for(let i=0;i<Math.min(4,Math.max(2,n));i++){ const b=el("b"); b.style.height=(26+((i*13+n*7)%20))+"px"; b.style.background="hsl("+((hueOf(f.name)+i*47)%360)+" 36% "+(38+(i%2)*8)+"%)"; sp.appendChild(b); }
-      const fr=el("div","front"); const nm=el("div","nm"); nm.textContent=f.name; const ct=el("div","ct"); ct.textContent="📁 "+n+(n===1?" item":" items"); fr.append(nm,ct);
+      const fr=el("div","front"); const nm=el("div","nm"); nm.textContent=f.name; const ct=el("div","ct"); ct.textContent=n+(n===1?" item":" items"); fr.append(nm,ct);
       cv.append(sp,fr); li.appendChild(cv);
       if(this.selectMode){
         const chk=el("div","checkmark"+(this.selected.has(f.id)?" checked":""));
