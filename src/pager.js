@@ -47,8 +47,8 @@ const Pager = {
     const pos = Reading.pos || 0;
     this.on = false; this.z = 1;
     document.body.classList.remove("paged"); this.label();
-    if (Reader._mio && Reader.mode === "text"){ document.querySelectorAll("#content p").forEach(q => { if (q._B && !q._B.done){ Reader._mio.unobserve(q); Reader._mio.observe(q); } }); }
     this.unwrapChunks();
+    if (Reader.mode === "text") Reader.group();
     const c = this.c(), st = c.style;
     ["width", "height", "marginLeft", "marginTop", "columnWidth", "columnGap", "transform", "transition", "display", "alignItems"].forEach(k => st[k] = "");
     c.style.removeProperty("--pgW"); c.style.removeProperty("--flipw");
@@ -107,7 +107,7 @@ const Pager = {
   // wrap the paragraphs into chunks (once per book): split at chapter headings once a chunk is big enough
   ensureChunks(){
     if (this.chunks && this.chunksFor === Reader.words && this.chunks[0] && this.chunks[0].el.parentNode === this.c()) return;
-    const c = this.c(); this.unwrapChunks();
+    const c = this.c(); this.unwrapChunks(); Reader.ungroup();
     const nodes = Array.prototype.slice.call(c.children).filter(n => n.tagName === "P" || n.tagName === "FIGURE");
     const chunks = []; let cur = null, wordsIn = 0, nextWord = 0;
     const open = () => { const el = document.createElement("section"); el.className = "pchunk"; cur = { el, w0:nextWord, w1:nextWord - 1 }; chunks.push(cur); wordsIn = 0; };

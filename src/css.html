@@ -86,6 +86,8 @@
   #moreMenu{position:fixed; top:60px; right:12px; z-index:50; background:var(--panel); border:1px solid var(--line); border-radius:14px; box-shadow:var(--shadow); padding:8px; display:flex; flex-direction:column; gap:2px; min-width:230px; max-width:calc(100vw - 24px)}
   #moreMenu{max-height:calc(100vh - 72px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; -webkit-overflow-scrolling:touch}
   #moreMenu[hidden]{display:none}
+  #menuScrim{display:none; position:fixed; inset:0; z-index:49; background:rgba(0,0,0,.28); touch-action:none}
+  body.menuOpen #menuScrim{display:block}
   .menu-item{display:flex; align-items:center; gap:10px; width:100%; box-sizing:border-box; padding:11px 12px; border-radius:9px; border:none; background:transparent; color:var(--text); font-size:14px; text-align:left; cursor:pointer}
   .menu-item:hover{background:var(--panel2)}
   .menu-item svg{width:18px; height:18px; fill:currentColor; flex:none}
@@ -423,8 +425,8 @@
   body.paged #content{max-width:none !important; position:relative; transform-origin:0 0; will-change:transform; backface-visibility:hidden}
   body.paged #content:not(.pdfmode){display:flex; flex-direction:row}
   body.paged .pchunk{box-sizing:content-box}
-  /* scroll mode: off-screen paragraphs skip layout/paint, so even huge books open at once */
-  body:not(.paged) #content p{content-visibility:auto; contain-intrinsic-size:auto 5em}
+  /* scroll mode: off-screen groups of paragraphs skip layout/paint, so even huge books stay fast */
+  .cvg{content-visibility:auto; contain-intrinsic-size:0px auto 3000px; min-width:0}
   body.paged #content p{orphans:2; widows:2}
   body.paged #content p.k-h1,body.paged #content p.k-h2,body.paged #content p.k-h3{break-after:avoid}
   body.paged #content.pdfmode{display:flex; flex-direction:row; align-items:center; width:auto}
@@ -600,4 +602,40 @@
   .nowStrip .bk .rk{position:absolute; z-index:3; left:-6px; top:-6px; min-width:22px; height:22px; padding:0 5px; border-radius:11px; background:var(--accent); color:#fff; font:800 11px/22px var(--ff); text-align:center; box-shadow:0 1px 4px rgba(0,0,0,.4)}
   .nowStrip .bk .tm{position:absolute; z-index:3; right:5px; bottom:9px; padding:3px 6px; border-radius:9px; background:rgba(0,0,0,.62); color:#fff; font:700 10.5px/1 var(--ff)}
   #gSearch::-webkit-search-cancel-button{display:none}
+  /* ===== 2026 layout: actions at the bottom, within thumb reach ===== */
+  #readerBar{display:flex; justify-content:space-between; gap:2px; margin:6px -6px 0}
+  #readerBar .rb{flex:1; min-width:0; display:flex; flex-direction:column; align-items:center; gap:3px; padding:7px 2px 4px; background:transparent; border:none; border-radius:14px; font-size:11px; color:var(--muted)}
+  #readerBar .rb svg{width:22px; height:22px; fill:var(--text)}
+  #readerBar .rb:active{background:var(--panel2)}
+  #readerBar .rb.on{color:var(--accent)} #readerBar .rb.on svg{fill:var(--accent)}
+  header .ic-back{display:none} body.reading header .ic-back{display:block} body.reading header .ic-menu{display:none}
+  body.reading header #moreBtn{display:none}
+  body.reading #themeBtn, body.reading #searchMenuBtn{display:none}
+  body.reading #listenDock{bottom:calc(142px + env(safe-area-inset-bottom))}
+  body.reading #chipStack{bottom:calc(152px + env(safe-area-inset-bottom))}
+  body.reading.dockOn #chipStack{bottom:calc(216px + env(safe-area-inset-bottom))}
+  body.reading #reader{padding-bottom:170px}
+  @media (max-height:500px){ #readerBar .rb span{display:none} #readerBar{margin-top:0} #readerBar .rb{padding:5px 2px} }
+  /* More: a bottom sheet of tiles */
+  #moreMenu{top:auto!important; left:50%; right:auto; bottom:0; transform:translateX(-50%); width:min(100vw,560px); max-width:100vw; min-width:0; box-sizing:border-box;
+    display:grid; grid-template-columns:repeat(3,1fr); align-content:start; gap:8px; max-height:72vh!important; border-radius:24px 24px 0 0; border-bottom:none;
+    padding:22px 14px calc(16px + env(safe-area-inset-bottom)); box-shadow:0 -12px 40px rgba(0,0,0,.28)}
+  #moreMenu[hidden]{display:none}
+  #moreMenu::before{content:""; position:absolute; top:9px; left:50%; width:40px; height:4px; margin-left:-20px; border-radius:2px; background:var(--line)}
+  #moreMenu .menu-item{flex-direction:column; justify-content:center; text-align:center; gap:7px; padding:14px 6px; min-height:76px; border-radius:16px; background:var(--panel2); font-size:12px; line-height:1.25}
+  #moreMenu .menu-item[hidden]{display:none}
+  #moreMenu .menu-item svg{width:22px; height:22px}
+  #moreMenu .menu-item-row{padding:0; min-width:0}
+  #moreMenu .menu-item-row[hidden]{display:none}
+  #moreMenu #pageNav{grid-column:1/-1; justify-content:center; padding:4px}
+  /* library */
+  #filterChips{display:flex; gap:8px; padding:10px 14px 0; overflow-x:auto; scrollbar-width:none}
+  #filterChips button{flex:none; padding:8px 16px; border-radius:20px; font-size:13px; background:transparent}
+  #filterChips button.sel{background:var(--text); color:var(--bg); border-color:var(--text); font-weight:600}
+  #filterSel{display:none}
+  .fab{position:fixed; right:16px; bottom:calc(18px + env(safe-area-inset-bottom)); z-index:12; display:flex; align-items:center; gap:8px; padding:14px 20px 14px 16px; border-radius:28px; font-weight:600; box-shadow:0 8px 24px rgba(0,0,0,.3)}
+  .fab .lbl{display:inline!important}
+  .fab svg{width:22px; height:22px; fill:currentColor}
+  #shelf #libList{padding-bottom:96px}
+  #shelf:has(#selectBar:not([hidden])) .fab{display:none}
 </style>

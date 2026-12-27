@@ -2,41 +2,39 @@
 </head>
 <body>
 <header>
-  <button id="menuBtn" class="round" title="Library"><svg viewBox="0 0 24 24"><path d="M3 6h18v2H3zM3 11h18v2H3zM3 16h18v2H3z"/></svg></button>
+  <button id="menuBtn" class="round" title="Library"><svg class="ic-menu" viewBox="0 0 24 24"><path d="M3 6h18v2H3zM3 11h18v2H3zM3 16h18v2H3z"/></svg><svg class="ic-back" viewBox="0 0 24 24"><path d="M20 11H7.8l5.6-5.600L12 4l-8 8 8 8 1.4-1.400L7.800 13H20z"/></svg></button>
   <div class="brand"><span class="dot"></span> BuX</div>
   <button id="hdrTitleBtn" class="hdrTitle" title="Contents" hidden><span id="hdrTitle"></span><span id="hdrSub"></span></button>
   <div class="spacer"></div>
-  <button id="addBtn" class="btn-accent icon-btn" title="Add files to the current folder"><svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg><span class="lbl">Add files</span></button>
   <button id="bookmarkBtn" class="round rtool" title="Bookmark this page"><svg viewBox="0 0 24 24"><path id="bookmarkPath" d="M17 3H7a2 2 0 00-2 2v16l7-3 7 3V5a2 2 0 00-2-2zm0 15-5-2.18L7 18V5h10v13z"/></svg></button>
-  <button id="typeBtn" class="round rtool" title="Appearance &amp; text"><svg viewBox="0 0 24 24"><path d="M9.93 13.5h4.14L12 7.98 9.93 13.5zM20 2H4a2 2 0 00-2 2v16a2 2 0 002 2h16a2 2 0 002-2V4a2 2 0 00-2-2zm-4.05 16.5-1.14-3H9.17l-1.12 3H5.96l5.11-13h1.86l5.11 13h-2.09z"/></svg></button>
-  <button id="listenBtn" class="round rtool" title="Listen (read aloud)"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 00-9 9v7a2 2 0 002 2h3v-8H5v-1a7 7 0 0114 0v1h-3v8h3a2 2 0 002-2v-7a9 9 0 00-9-9z"/></svg></button>
   <button id="moreBtn" class="round" title="More options"><svg viewBox="0 0 24 24"><path d="M12 8a2 2 0 100-4 2 2 0 000 4zm0 6a2 2 0 100-4 2 2 0 000 4zm0 6a2 2 0 100-4 2 2 0 000 4z"/></svg></button>
   <input id="fileInput" type="file" accept=".pdf,.epub,.docx,.mobi,.azw,.azw3,.prc,.fb2,.txt,.md,.markdown,.html,.htm,.xhtml,.cbz,.cbr,.zip,.rar,*/*" multiple hidden />
   <input id="backupInput" type="file" multiple accept=".lrbackup,.zip,application/zip,*/*" hidden />
   <input id="folderInput" type="file" webkitdirectory directory multiple hidden />
 </header>
 
+<div id="menuScrim"></div>
 <div id="moreMenu" hidden>
   <button id="themeBtn" class="menu-item"></button>
   <button id="readAloudBtn" class="menu-item"></button>
   <div id="viewModeRow" class="menu-item-row" hidden><button id="viewModeBtn" class="menu-item"></button></div>
-  <div id="inkToolsRow" class="menu-item-row" hidden><button id="inkToolsBtn" class="menu-item"><svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg> Pen tools (for stylus)</button></div>
+  <div id="inkToolsRow" class="menu-item-row" hidden><button id="inkToolsBtn" class="menu-item"><svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg> Pen tools</button></div>
   <div id="pageNav" class="menu-item-row" hidden>
     <span>Page</span>
     <input id="pageInput" type="number" min="1" step="1" value="1" />
     <span>of <span id="pageTotal">1</span></span>
     <button id="pageGoBtn">Go</button>
   </div>
-  <button id="ocrMenuBtn" class="menu-item" hidden><svg viewBox="0 0 24 24"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M8 9h8M8 12h8M8 15h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg> Run OCR (make text readable aloud)</button>
-  <button id="backupBtn" class="menu-item"><svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg> Back up all data</button>
-  <button id="restoreBtn" class="menu-item"><svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z" transform="rotate(180 12 12)"/></svg> Restore from backup</button>
+  <button id="ocrMenuBtn" class="menu-item" hidden><svg viewBox="0 0 24 24"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M8 9h8M8 12h8M8 15h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg> Run OCR</button>
+  <button id="backupBtn" class="menu-item"><svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg> Back up</button>
+  <button id="restoreBtn" class="menu-item"><svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z" transform="rotate(180 12 12)"/></svg> Restore</button>
   <button id="dictMenuBtn" class="menu-item"><svg viewBox="0 0 24 24"><path d="M18 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V4a2 2 0 00-2-2zM6 4h5v8l-2.5-1.5L6 12V4z"/></svg> Dictionary</button>
   <button id="searchMenuBtn" class="menu-item" data-needdoc><svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg> Search in book</button>
   <button id="gotoPageBtn" class="menu-item" data-needdoc><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6zm2 14h-3v3h-2v-3H8v-2h3v-3h2v3h3v2zM13 9V3.5L18.5 9H13z"/></svg> Go to page…</button>
-  <button id="fullscreenBtn" class="menu-item" data-needdoc><svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM4 14h2v4h4v2H4v-6zm16 0h-2v4h-4v2h6v-6z"/></svg> Fullscreen reading</button>
-  <button id="saveTextBtn" class="menu-item" data-needdoc><svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM12 3v10.2l3.6-3.6L17 11l-5 5-5-5 1.4-1.4L11 13.2V3h1z"/></svg> Save text as .txt</button>
-  <button id="bookInfoBtn" class="menu-item" data-needdoc hidden>ⓘ Book info</button>
-  <button id="finishBtn" class="menu-item" data-needdoc hidden>✓ Mark as finished</button>
+  <button id="fullscreenBtn" class="menu-item" data-needdoc><svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM4 14h2v4h4v2H4v-6zm16 0h-2v4h-4v2h6v-6z"/></svg> Fullscreen</button>
+  <button id="saveTextBtn" class="menu-item" data-needdoc><svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM12 3v10.2l3.6-3.6L17 11l-5 5-5-5 1.4-1.4L11 13.2V3h1z"/></svg> Save as text</button>
+  <button id="bookInfoBtn" class="menu-item" data-needdoc hidden><svg viewBox="0 0 24 24"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16z"/></svg> Book info</button>
+  <button id="finishBtn" class="menu-item" data-needdoc hidden><svg viewBox="0 0 24 24"><path d="M9 16.200 4.800 12l-1.400 1.400L9 19 21 7l-1.400-1.400z"/></svg> <span>Mark finished</span></button>
   <button id="annotListBtn" class="menu-item" data-needdoc><svg viewBox="0 0 24 24"><path d="M4 4h16v2H4V4zm0 5h16v2H4V9zm0 5h10v2H4v-2zm0 5h10v2H4v-2z"/></svg> Highlights &amp; notes</button>
 </div>
 
@@ -49,6 +47,7 @@
     </div>
     <div id="gStatus" hidden></div>
     <div id="gResults" hidden></div>
+    <div id="filterChips"><button data-f="all" class="sel">All</button><button data-f="reading">Reading</button><button data-f="unread">Unread</button><button data-f="finished">Finished</button></div>
     <div class="shelfTop">
       <nav id="crumbs"></nav>
       <div class="tools">
@@ -62,6 +61,7 @@
     </div>
     <section id="nowRead" hidden><div class="nowHead"><b>Reading now</b><span>ranked by time spent</span></div><div class="nowStrip"></div></section>
     <ul id="libList"></ul>
+    <button id="addBtn" class="btn-accent fab" title="Add files to the current folder"><svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg><span class="lbl">Add book</span></button>
     <div id="selectBar" hidden>
       <span id="selectCount">0 selected</span>
       <span class="grow"></span>
@@ -109,6 +109,13 @@
     <footer>
       <div class="seek"><input id="seek" type="range" min="0" max="0" value="0" step="1" disabled /><div class="time"><span id="posLabel">0%</span></div></div>
       <div class="footInfo"><span id="wordHint"></span><span id="chapLabel"></span></div>
+      <nav id="readerBar">
+        <button id="rbToc" class="rb" title="Contents and bookmarks"><svg viewBox="0 0 24 24"><path d="M4 6h11v2H4zm0 5h11v2H4zm0 5h11v2H4zM18 6h2v2h-2zm0 5h2v2h-2zm0 5h2v2h-2z"/></svg><span>Contents</span></button>
+        <button id="rbFind" class="rb" title="Search in book"><svg viewBox="0 0 24 24"><path d="M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 13.700 14.400l.3.3v.8l5 5 1.500-1.500zm-6 0A4.500 4.500 0 1 1 14 9.500 4.500 4.500 0 0 1 9.500 14z"/></svg><span>Search</span></button>
+        <button id="typeBtn" class="rb" title="Appearance &amp; text"><svg viewBox="0 0 24 24"><path d="M9.93 13.5h4.14L12 7.98 9.93 13.5zM20 2H4a2 2 0 00-2 2v16a2 2 0 002 2h16a2 2 0 002-2V4a2 2 0 00-2-2zm-4.05 16.5-1.14-3H9.17l-1.12 3H5.96l5.11-13h1.86l5.11 13h-2.09z"/></svg><span>Text</span></button>
+        <button id="listenBtn" class="rb" title="Listen (read aloud)"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 00-9 9v7a2 2 0 002 2h3v-8H5v-1a7 7 0 0114 0v1h-3v8h3a2 2 0 002-2v-7a9 9 0 00-9-9z"/></svg><span>Listen</span></button>
+        <button id="rbMore" class="rb" title="More"><svg viewBox="0 0 24 24"><path d="M5 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm7 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm7 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg><span>More</span></button>
+      </nav>
     </footer>
   </main>
 </div>

@@ -136,7 +136,16 @@ const Reading = {
   // Android scroll mode: find words by bisecting PARAGRAPH rectangles (no per-word spans, so no mass
   // materialisation + re-layout), then touch spans of just one paragraph.
   _blkSearch(pred){   // first block whose rect satisfies pred(rect) (monotone), or blocks.length
-    const bl = Reader.blocks; let lo = 0, hi = bl.length - 1, ans = bl.length;
+    const bl = Reader.blocks, gr = Reader.groups; let lo = 0, hi = bl.length - 1, ans = bl.length;
+    if (gr && gr.length){   // bisect the groups first, so far-away paragraphs are never laid out just to be measured
+      let a = 0, b = gr.length - 1, g = gr.length;
+      while (a <= b){ const m = (a + b) >> 1; if (pred(gr[m].el.getBoundingClientRect())){ g = m; b = m - 1; } else a = m + 1; }
+      // the previous group only counts if it really reaches into the wanted region: the children of a skipped
+      // group report positions that don't match its placeholder box
+      let first = Math.min(g, gr.length - 1);
+      if (g > 0){ const e = gr[g - 1].el.getBoundingClientRect().bottom; if (g === gr.length || pred({ top:e, bottom:e })) first = g - 1; }
+      lo = gr[first].lo; hi = Math.max(lo - 1, gr[Math.min(g, gr.length - 1)].hi); ans = Math.min(bl.length, hi + 1);
+    }
     while (lo <= hi){ const mid = (lo + hi) >> 1; if (pred(bl[mid].p.getBoundingClientRect())){ ans = mid; hi = mid - 1; } else lo = mid + 1; }
     return ans;
   },
@@ -189,6 +198,7 @@ const Reading = {
         rd.scrollTop += (r.top + a.frac * r.height) - line;
       } else if (Reader.mode === "text"){
         const s = Reader.words[clamp(a.i, 0, Reader.words.length - 1)].span; if (!s) return;
+        Reader.reveal(s);
         rd.scrollTop += (s.getBoundingClientRect().top - (line + (a.off || 0)));
       }
     } finally { requestAnimationFrame(()=>{ this.suspend = Math.max(0, this.suspend - 1); }); }
@@ -226,6 +236,7 @@ const Reading = {
       top = rd.scrollTop + (r.top + Math.max(0, y - 28)) - line;
     } else {
       const s = Reader.words[i].span; if (!s) return;
+      Reader.reveal(s);
       top = rd.scrollTop + (s.getBoundingClientRect().top - line);
     }
     this.suspend++;

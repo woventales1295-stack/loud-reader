@@ -1268,7 +1268,6 @@ const Reader = {
     for (let k=0;k<B.n;k++){ const w=this.words[B.first+k]; if (w) w._s=null; }
     this._plain(B);
     HL.refresh(B);
-    if (this._mio && !(typeof Pager!=="undefined" && Pager.on)) this._mio.observe(B.p);
   },
   prune(){
     const L=this._matList; if(!L || L.length<70) return;
@@ -1302,7 +1301,6 @@ const Reader = {
     }
     p.appendChild(frag);
     HL.refresh(B);
-    if (this._mio) this._mio.unobserve(p);
   },
   // horizontal position of a word measured from the left edge of #content, WITHOUT creating its
   // <span> (creating spans dirties layout, and in paged mode that re-flows every column of the book)
@@ -1344,11 +1342,32 @@ const Reader = {
       cache.set(path,pr); return pr;
     };
   },
+  // Scroll mode: paragraphs sit in groups of 40 that the browser can skip as a whole. Thousands of
+  // individually watched paragraphs made every frame slow on long books.
+  group(){
+    const c=$("#content"); if(!this.blocks.length || c.querySelector(":scope > .cvg")) return;
+    const kids=Array.prototype.slice.call(c.children), groups=[]; let g=null, n=0, bi=0;
+    for(const k of kids){
+      if(!g || n>=40){ g={ el:el("div","cvg"), lo:bi, hi:bi-1 }; groups.push(g); n=0; c.appendChild(g.el); }
+      g.el.appendChild(k); n++; if(k._B) g.hi=bi++;
+    }
+    this.groups=groups; HL.refreshAll();
+  },
+  ungroup(){
+    const c=$("#content"); let did=false;
+    c.querySelectorAll(":scope > .cvg").forEach(g=>{ did=true; while(g.firstChild) c.insertBefore(g.firstChild,g); g.remove(); });
+    this.groups=null; if(did) HL.refreshAll();
+  },
+  // before measuring text that may be far away: render its group, or its coordinates are only a guess
+  reveal(node){
+    const g=node && node.closest && node.closest(".cvg"); if(!g) return;
+    g.style.contentVisibility="visible"; clearTimeout(g._rv); g._rv=setTimeout(()=>{ g.style.contentVisibility=""; },900);
+  },
   render(blocks, opts){
     this.mode="text";
     this._teardownPdf();
     opts = opts || {};
-    if (this._mio){ this._mio.disconnect(); this._mio=null; }
+    this.groups=null;
     const content=$("#content"); content.innerHTML="";
     HL.clear(); this.words=[]; this.sentStart=[]; this.sentEnd=[]; this.starts=[]; this.blocks=[]; this.blockWord=[]; this._matList=[];
     this.pageStartWord={}; this.totalPages=0; this.bodyWordCount=0;
@@ -1356,10 +1375,6 @@ const Reader = {
     this._iio = new IntersectionObserver((entries)=>{
       for (const e of entries){ if (e.isIntersecting){ this._iio.unobserve(e.target); this.loadFigure(e.target); } }
     }, { root:$("#reader"), rootMargin:"300% 300% 300% 300%" });
-    this._mio = new IntersectionObserver((entries)=>{
-      if (typeof Pager!=="undefined" && Pager.on) return;   // paged mode creates spans on demand only (layout is expensive there)
-      for (const e of entries){ if (e.isIntersecting){ const B=e.target._B; if (B) this._mat(B); } }
-    }, { root:$("#reader"), rootMargin:"130% 130% 130% 130%" });
     const frag=document.createDocumentFragment(); this._figs=[];
     let lastPage=null;
     blocks.forEach((raw,bi)=>{
@@ -1394,7 +1409,7 @@ const Reader = {
     });
     if (opts.totalPages && opts.totalPages>this.totalPages) this.totalPages=opts.totalPages;
     content.appendChild(frag); this._sd=true;
-    content.querySelectorAll("p").forEach(p=>this._mio.observe(p));
+    if (!(typeof Pager!=="undefined" && Pager.on)) this.group();
     this._figs.forEach(f=>this._iio.observe(f));
   },
   loadFigure(fig){
@@ -1668,6 +1683,7 @@ function smoothScrollIntoViewIfNeeded(target){
     _scrollRAF=0;
     const t=_scrollTarget; _scrollTarget=null;
     if(!t || !t.isConnected) return;
+    Reader.reveal(t);
     const container=t.closest("#reader")||$("#reader");
     const cr=container.getBoundingClientRect(), tr=t.getBoundingClientRect();
     const margin=Math.max(40, cr.height*0.18);
@@ -2260,8 +2276,8 @@ const Shelf = {
     GSearch.pump();
     const list=$("#libList"); list.innerHTML="";
     if(!subs.length && !here.length){
-      list.innerHTML = this.cwd ? '<div class="empty">This folder is empty.<br>Tap “Add files” to import books here.</div>'
-        : '<div class="empty">Your library is empty.<br>Tap “Add files” to import PDF, EPUB, MOBI, DOCX, FB2, TXT, Markdown, HTML or comic (CBZ/CBR) files.</div>';
+      list.innerHTML = this.cwd ? '<div class="empty">This folder is empty.<br>Tap “Add book” to import books here.</div>'
+        : '<div class="empty">Your library is empty.<br>Tap “Add book” to import PDF, EPUB, MOBI, DOCX, FB2, TXT, Markdown, HTML or comic (CBZ/CBR) files.</div>';
       return;
     }
     const hueOf=(str)=>{ let h=0; for(let i=0;i<str.length;i++) h=(h*31+str.charCodeAt(i))>>>0; return [12,24,36,48,92,150,178,205,258,282,322,350][h%12]; };
@@ -2458,7 +2474,7 @@ const Shelf = {
 $("#newFolderBtn").onclick=async()=>{ if(await Shelf.newFolder(Shelf.cwd)) Shelf.render(); };
 $("#filterSel").onchange=(e)=>{ Shelf.filter=e.target.value; Shelf.render(); try{ DB.setMeta(Theme.SETTINGS_ID,{filter:Shelf.filter}); }catch(_){} };
 $("#sortSel").onchange=(e)=>{ Shelf.sort=e.target.value; Shelf.render(); try{ DB.setMeta(Theme.SETTINGS_ID,{sort:Shelf.sort}); }catch(_){} };
-(async()=>{ try{ const m=await DB.getMeta(Theme.SETTINGS_ID); if(m&&m.sort){ Shelf.sort=m.sort; $("#sortSel").value=m.sort; } if(m&&m.filter){ Shelf.filter=m.filter; $("#filterSel").value=m.filter; Shelf.render(); } }catch(e){} })();
+(async()=>{ try{ const m=await DB.getMeta(Theme.SETTINGS_ID); if(m&&m.sort){ Shelf.sort=m.sort; $("#sortSel").value=m.sort; } if(m&&m.filter){ Shelf.filter=m.filter; $("#filterSel").value=m.filter; syncChips(); Shelf.render(); } }catch(e){} })();
 
 const WELCOME_HTML=$("#content").innerHTML;
 function closeCurrentDoc(){
@@ -2850,14 +2866,10 @@ setInterval(healOverlays,2500);
 new ResizeObserver(()=>handleReaderResize()).observe($("#reader"));
 
 function openMoreMenu(){
-  const btn=$("#moreBtn"), menu=$("#moreMenu");
-  const r=btn.getBoundingClientRect();
-  menu.style.top=(r.bottom+8)+"px";
-  menu.style.right=(window.innerWidth-r.right)+"px";
-  menu.style.maxHeight=Math.max(120, window.innerHeight-(r.bottom+8)-12)+"px";
+  const menu=$("#moreMenu");
   const inDoc=UI.activeId!=null && !Shelf.visible && (Reader.words.length>0 || Reading.imageOnly());
   $("#ocrMenuBtn").hidden = !(UI.activeId!=null && !Shelf.visible && ocrDocRef && ocrDocRef.id===UI.activeId && !$("#ocrBar").classList.contains("show"));
-  if(inDoc) DB.getMeta(UI.activeId).then(m=>{ $("#finishBtn").textContent=(m&&m.finished)?"✓ Mark as unfinished":"✓ Mark as finished"; }).catch(()=>{});
+  if(inDoc) DB.getMeta(UI.activeId).then(m=>{ $("#finishBtn span").textContent=(m&&m.finished)?"Mark unfinished":"Mark finished"; }).catch(()=>{});
   menu.querySelectorAll("[data-needdoc]").forEach(b=>{ b.hidden=!inDoc || (Reading.imageOnly() && (b.id==="saveTextBtn"||b.id==="searchMenuBtn")); });
   menu.hidden=false; document.body.classList.add("menuOpen");
 }
@@ -2886,6 +2898,7 @@ function wordIndexAtEvent(e){
   if (!hit) return null;
   if (Reader.mode==="text"){
     if (HL.ok) return HL.wordAt(e.clientX, e.clientY, false);
+    Reader.matAtPoint(e.clientX, e.clientY);
     const span=hit.closest(".w"); if(!span) return null;
     return parseInt(span.dataset.i,10);
   }
@@ -3553,6 +3566,14 @@ $("#pitch").oninput=(e)=>{ $("#pitchVal").textContent=parseFloat(e.target.value)
 $("#voiceSel").onchange=()=>{ if(Speech.playing) Speech.speakFrom(Speech.cursor); };
 $("#menuBtn").onclick=()=>{ if(!Shelf.visible){ try{ Reading.update(true); saveProgress(true); Reading.flush(); }catch(e){} } if(Shelf.visible){ if(UI.activeId!=null) Shelf.hide(); } else Shelf.show(true); };
 $("#addBtn").onclick=()=>$("#fileInput").click();
+// reader bottom bar: within thumb reach
+const needText=(fn)=>async()=>{ if(Reader.lazy && !(await ensureText())) return; fn(); };
+$("#rbToc").onclick=needText(()=>Nav.open("toc"));
+$("#rbFind").onclick=needText(()=>Nav.open("search"));
+$("#rbMore").onclick=(e)=>{ e.stopPropagation(); $("#moreMenu").hidden ? openMoreMenu() : closeMoreMenu(); };
+// library filter chips drive the (hidden) filter list
+const syncChips=()=>document.querySelectorAll("#filterChips button").forEach(b=>b.classList.toggle("sel", b.dataset.f===$("#filterSel").value));
+document.querySelectorAll("#filterChips button").forEach(b=>b.onclick=()=>{ const s=$("#filterSel"); s.value=b.dataset.f; s.dispatchEvent(new Event("change")); syncChips(); });
 $("#welcomeAdd").onclick=()=>$("#fileInput").click();
 $("#fileInput").onchange=(e)=>{ importFiles(e.target.files); e.target.value=""; };
 ["dragover","drop"].forEach(ev=>document.addEventListener(ev,(e)=>{ e.preventDefault(); if(ev==="drop"&&e.dataTransfer.files.length) importFiles(e.dataTransfer.files); }));
