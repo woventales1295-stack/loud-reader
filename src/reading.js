@@ -562,6 +562,18 @@ const Reading = {
   },
 
   /* --- tap handling: middle toggles bars, edges turn pages --- */
+  // tap on a footnote marker or cross-reference: go there (the "back" chip returns you)
+  followLink(e){
+    const i = wordIndexStrict(e); if (i == null) return false;
+    const w = Reader.words[i], B = w && Reader.blocks[w.b]; if (!B || !B.ln) return false;
+    const bi = B.ln.get(i - B.first); if (bi == null) return false;
+    let to = Reader.blockWord[bi]; if (to == null) return false;
+    to = clamp(to, 0, Reader.words.length - 1);
+    this.markBack(); this.goToWord(to, { noAudio:true, smooth:false });
+    const tb = Reader.blocks[Reader.words[to].b];
+    setTimeout(() => flashWords(to, tb ? tb.first + tb.n - 1 : to), 120);
+    return true;
+  },
   onTap(e){
     if (Reading.pinching || Ink.active) return;
     if (Annot.selecting){ Annot.cancelSelection(); return; }   // a tap away from a selection just dismisses it
@@ -569,6 +581,7 @@ const Reading = {
     if (window.getSelection && String(window.getSelection()).length > 0) return;
     // a tap on a note icon or an overlay control should keep its own behavior
     if (e.target.closest(".note-icon, .pdfannot, button, a, input, select")) return;
+    if (Reader.mode === "text" && this.followLink(e)) return;
     if (RS.tapWordRead && ReadAloud.enabled){
       const idx = wordIndexAtEvent(e);
       if (idx != null){ Speech.cursor = idx; highlight(idx); showDock(true); Follow.setOn(true);

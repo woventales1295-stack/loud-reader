@@ -171,6 +171,7 @@
   #filterSel,#sortSel{max-width:44vw}
   .annotMeta{font-size:11px; color:var(--muted); margin-top:3px}
   .w.flash{background:color-mix(in srgb,var(--accent) 38%,transparent); border-radius:4px; transition:background .6s}
+  .flink{color:var(--accent); text-decoration:underline; text-decoration-style:dotted; text-underline-offset:3px; cursor:pointer}
   .fi{font-style:italic} .fb{font-weight:700} .fu{text-decoration:underline} .fs{text-decoration:line-through} .fu.fs{text-decoration:underline line-through}
   .fsup,.fsub{font-size:.75em; line-height:0} .fsup{vertical-align:super} .fsub{vertical-align:sub} .fc{font-family:ui-monospace,Menlo,Consolas,monospace; font-size:.92em}
   .w{border-radius:5px; padding:0; cursor:pointer; transition:background .14s ease-out,color .14s ease-out,box-shadow .14s ease-out}
@@ -457,6 +458,9 @@
   #content figure.k-img.broken{display:none}
   body.paged #content figure.k-img{height:100%; margin:0; box-sizing:border-box; padding:6px 0; display:flex; align-items:center; justify-content:center; break-before:column; break-after:column}
   body.paged #content figure.k-img img{max-width:100%; max-height:100%; width:auto; height:auto}
+  #content figure.k-img.small{min-height:0; margin:.8em 0}
+  body.paged #content figure.k-img.small{height:auto; display:block; margin:.6em 0; padding:0; break-before:auto; break-after:auto}
+  body.paged #content figure.k-img.small img{max-height:160px}
 
   /* =================== v3.0: warm/nightshade look, bookshelf library, tidy chrome =================== */
   :root{ --rowH:188px; --bkW:100px; --bkH:148px; }

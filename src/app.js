@@ -587,9 +587,19 @@ async function parseEPUB(blob, onProgress, ctx){
     const part=htmlToBlocks(htmlStr, {
       epub:true, css,
       resolveImg:(src)=>zipPath(path, src),
-      onAnchor:(id,local)=>{ if(!(path+"#"+id in anchors)) anchors[path+"#"+id]=base+local; }
+      onAnchor:(id,local)=>{ if(!(path+"#"+id in anchors)) anchors[path+"#"+id]=base+local; },
+      resolveHref:(href)=>{
+        if(!href || /^[a-z][a-z0-9+.-]*:/i.test(href)) return null;   // web / mail links: the app is offline
+        const at=href.indexOf("#"), file=at<0?href:href.slice(0,at); let frag=at<0?"":href.slice(at+1);
+        try{ frag=decodeURIComponent(frag); }catch(e){}
+        return (file ? zipPath(path, file) : path)+"#"+frag;
+      }
     });
+    if (part.length) part[0].brk=true;
     for (const b of part) blocks.push(b);
+  }
+  for (const b of blocks){ if(!b.ln) continue;
+    b.ln=b.ln.map(([k,to])=>{ let t=anchors[to]; if(t==null) t=fileStart[to.slice(0,to.lastIndexOf("#"))]; return t==null?null:[k,t]; }).filter(Boolean);
   }
   // table of contents: EPUB3 nav document, else the EPUB2 NCX
   try{
@@ -690,15 +700,18 @@ function htmlToBlocks(html, opts){
   // Strip inline footnote/endnote reference markers so a bare "1" isn't read
   // aloud mid-sentence. Uses only plain attribute selectors (no CSS namespace
   // escaping) for reliability.
-  doc.querySelectorAll('sup a[id^="footnote-ref-"], sup a[id^="endnote-ref-"], a[role="doc-noteref"]').forEach(a=>{
+  if (!opts.epub) doc.querySelectorAll('sup a[id^="footnote-ref-"], sup a[id^="endnote-ref-"], a[role="doc-noteref"]').forEach(a=>{
     const sup=a.closest("sup"); (sup||a).remove();
   });
-  if (opts.epub){
-    doc.querySelectorAll("a").forEach(a=>{
-      const et=a.getAttribute("epub:type")||"";
-      if(/noteref/i.test(et)){ const sup=a.closest("sup"); (sup||a).remove(); }
-    });
-  }
+  const SUPD="\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079";
+  const linkOf=(a)=>{   // an in-book link: { to:"file#id", note:true when it is a footnote/reference marker }
+    if (!opts.resolveHref || a.tagName!=="A") return null;
+    const to=opts.resolveHref(a.getAttribute("href")||""); if(!to) return null;
+    const mark=/^\s*[\[(]?\d{1,4}[\])]?\s*$/.test(a.textContent||"");
+    const note=mark && (/noteref/i.test((a.getAttribute("epub:type")||"")+" "+(a.getAttribute("role")||"")) || !!a.closest("sup") || !!a.querySelector("sup"));
+    return { to, note };
+  };
+  const anchorIn=(el2)=>{ if(!opts.onAnchor) return; const id=el2.id || (el2.tagName==="A" && el2.getAttribute("name")); if(id) opts.onAnchor(id, blocks.length); };
 
   function isFootnoteNode(n){
     if (opts.docx){
@@ -720,7 +733,7 @@ function htmlToBlocks(html, opts){
   // its own paragraph. (The old "querySelectorAll(p,li,blockquote,td…)" approach duplicated
   // text whenever blocks nested -- <li><p>, <blockquote><p>, <td><p> -- and silently dropped
   // text that sat directly in a <div> or after a <br>, which is how many converted EPUBs are built.)
-  doc.querySelectorAll("nav,audio,video,object,canvas,rt,[hidden]").forEach(n=>n.remove());
+  doc.querySelectorAll("nav,audio,video,object,canvas,rt,[hidden]").forEach(n=>{ if(!/footnote|endnote|rearnote/i.test(n.getAttribute("epub:type")||"")) n.remove(); });
   const BLOCK=new Set("P H1 H2 H3 H4 H5 H6 LI BLOCKQUOTE TD TH PRE DIV SECTION ARTICLE ASIDE UL OL TABLE TBODY THEAD TFOOT TR DL DT DD FIGURE FIGCAPTION HEADER FOOTER MAIN BODY FORM ADDRESS DETAILS SUMMARY CENTER HGROUP".split(" "));
   const BLOCK_SEL="p,h1,h2,h3,h4,h5,h6,li,blockquote,td,th,pre,div,section,article,aside,ul,ol,table,tr,dl,dt,dd,figure,figcaption,details,center";
   const kindFor=(tag,inherit)=>{
@@ -737,19 +750,24 @@ function htmlToBlocks(html, opts){
     const runText=()=>{ let t=""; for(const g of run) t+=g.t; return t; };
     const flush=()=>{
       const segs=run; run=[];
-      let plain=true; for(const g of segs){ if(g.f){ plain=false; break; } }
-      let t, fr=null;
+      let plain=true; for(const g of segs){ if(g.f||g.l){ plain=false; break; } }
+      let t, fr=null, ln=null;
       if (plain){ t=""; for(const g of segs) t+=g.t; t=t.replace(/\s+/g," ").trim(); }
       else{
-        let out="", mk=[], prev=true;
+        let out="", mk=[], lk=[], prev=true;
         for(const g of segs){ const x=g.t; for(let i=0;i<x.length;i++){ const ch=x.charCodeAt(i); const sp=(ch===32||ch===10||ch===9||ch===13||ch===12||ch===160||ch===0x2009||ch===0x200a||ch===0x2003||ch===0x2002);
-          if(sp){ if(!prev){ out+=" "; mk.push(g.f); prev=true; } } else { out+=x[i]; mk.push(g.f); prev=false; } } }
-        if(out.endsWith(" ")){ out=out.slice(0,-1); mk.pop(); }
+          if(sp){ if(!prev){ out+=" "; mk.push(g.f); lk.push(null); prev=true; } } else {
+            let ch2=x[i], f=g.f;
+            if(g.l && g.l.note){ const d=ch2.charCodeAt(0)-48; if(d>=0&&d<=9){ ch2=SUPD[d]; f&=~16; if(prev && out && !(lk[lk.length-1]) && SUPD.indexOf(ch2)>=0){ out=out.slice(0,-1); mk.pop(); lk.pop(); } } }
+            out+=ch2; mk.push(f); lk.push(g.l||null); prev=false; } } }
+        if(out.endsWith(" ")){ out=out.slice(0,-1); mk.pop(); lk.pop(); }
         t=out;
         if (t){   // per-word flag = the formatting most of its letters carry
           fr=[]; let pos=0, tk=0, runS=-1, runF=0;
           const parts=t.split(" ");
           for(const w of parts){
+            let to=null; for(let i=0;i<w.length;i++){ if(lk[pos+i]){ to=lk[pos+i].to; break; } }
+            if(to) (ln||(ln=[])).push([tk,to]);
             let best=0, cnt={}, bc=-1;
             for(let i=0;i<w.length;i++){ const f=mk[pos+i]; cnt[f]=(cnt[f]||0)+1; if(cnt[f]>bc){ bc=cnt[f]; best=f; } }
             pos+=w.length+1;
@@ -764,20 +782,21 @@ function htmlToBlocks(html, opts){
       const blk={ text:t, role: isFootnoteNode(n) ? "footnote" : "body" };
       if (kind) blk.kind=kind;
       if (fr) blk.fl=fr;
+      if (ln) blk.ln=ln;
       blocks.push(blk);
     };
-    const inl=(c,f)=>{
-      const f2=fmtOf(c,f);
+    const inl=(c,f,l)=>{
+      const f2=fmtOf(c,f); l=linkOf(c)||l;
       c.childNodes.forEach(x=>{
-        if (x.nodeType===3) run.push({t:x.nodeValue,f:f2});
-        else if (x.nodeType===1){ if (x.tagName==="BR") run.push({t:" ",f:f2}); else inl(x,f2); }
+        if (x.nodeType===3) run.push({t:x.nodeValue,f:f2,l});
+        else if (x.nodeType===1){ anchorIn(x); if (x.tagName==="BR") run.push({t:" ",f:f2}); else inl(x,f2,l); }
       });
     };
     n.childNodes.forEach(c=>{
       if (c.nodeType===3){ run.push({t:c.nodeValue,f:fl}); return; }
       if (c.nodeType!==1) return;
       const tag=c.tagName;
-      if (c.id && opts.onAnchor){ if (BLOCK.has(tag)) flush(); opts.onAnchor(c.id, blocks.length); }
+      if (opts.onAnchor && (c.id || (tag==="A" && c.getAttribute("name")))){ if (BLOCK.has(tag)) flush(); anchorIn(c); }
       if (tag==="IMG" || (tag.toLowerCase()==="svg")){
         let src=""; let alt="";
         if (tag==="IMG"){ src=c.getAttribute("src")||""; alt=c.getAttribute("alt")||""; const w=parseInt(c.getAttribute("width"),10), h=parseInt(c.getAttribute("height"),10); if ((w&&w<48)||(h&&h<48)) return; }
@@ -1232,7 +1251,7 @@ const OCR = {
 };
 
 /* ---------- reader model ---------- */
-function fmtCls(f){ return (f&1?" fi":"")+(f&2?" fb":"")+(f&4?" fu":"")+(f&8?" fs":"")+(f&16?" fsup":"")+(f&32?" fsub":"")+(f&64?" fc":""); }
+function fmtCls(f){ return (f&1?" fi":"")+(f&2?" fb":"")+(f&4?" fu":"")+(f&8?" fs":"")+(f&16?" fsup":"")+(f&32?" fsub":"")+(f&64?" fc":"")+(f&128?" flink":""); }
 class TextWord{
   constructor(text, skip, bi){ this.text=text; this.skip=skip; this.b=bi; this._s=null; }
   get span(){ const B=Reader.blocks[this.b]; if(B && !B.done) Reader._mat(B); return this._s; }
@@ -1403,6 +1422,12 @@ const Reader = {
         const f=new Uint8Array(toks.length); b.fl.forEach(r=>{ for(let q=r[0];q<r[1]&&q<f.length;q++) f[q]=r[2]; });
         B.f=f;
       }
+      if (b.brk) B.brk=true;
+      if (b.ln && b.ln.length){   // in-book links: word -> target paragraph
+        B.ln=new Map(b.ln);
+        if(!B.f) B.f=new Uint8Array(toks.length);
+        for(const k of B.ln.keys()) if(k<B.f.length) B.f[k]|=128;
+      }
       this._plain(B, toks);
       this.words[this.words.length-1].blockEnd=true;
       frag.appendChild(p);
@@ -1415,7 +1440,10 @@ const Reader = {
   loadFigure(fig){
     if (fig._loaded) return; fig._loaded=true;
     const im=fig.firstChild, src=fig._src;
-    const done=()=>fig.classList.add("loaded");
+    const done=()=>{ fig.classList.add("loaded");
+      const w=im.naturalWidth, h=im.naturalHeight;
+      if (h && (h<=160 || (w/h>=4 && h<=300))){ fig.classList.add("small"); if(typeof Pager!=="undefined" && Pager.on) Pager.reflowSoon(); }
+    };
     im.onload=done; im.onerror=()=>{ fig.classList.add("broken"); };
     if (/^data:/i.test(src)){ im.src=src; return; }
     if (!this.imgLoader){ fig.classList.add("broken"); return; }
@@ -1623,7 +1651,7 @@ const Speech = {
       }
     }
     if(wordIdx>=Reader.words.length){ this.stop(true); return; }
-    const endWord=Reader.sentEnd[wordIdx]; const text=Reader.textFrom(wordIdx,endWord);
+    const endWord=Reader.sentEnd[wordIdx]; const text=Reader.textFrom(wordIdx,endWord).replace(/[\u2070\u00b9\u00b2\u00b3\u2074-\u2079]/g," ");
     const offs=[]; let acc=0;
     for(let i=wordIdx;i<=endWord;i++){ offs.push({at:acc,word:i}); acc+=Reader.words[i].text.length+1; }
     this.cursor=wordIdx;

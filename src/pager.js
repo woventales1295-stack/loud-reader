@@ -113,8 +113,10 @@ const Pager = {
     const open = () => { const el = document.createElement("section"); el.className = "pchunk"; cur = { el, w0:nextWord, w1:nextWord - 1 }; chunks.push(cur); wordsIn = 0; };
     nodes.forEach(p => {
       const B = p._B, n = B ? B.n : 40;
-      const heading = p.classList.contains("k-h1") || p.classList.contains("k-h2");
-      if (!cur || (heading && wordsIn >= 1200) || wordsIn >= 3000) open();
+      // a new section always starts on a new page, so only cut where the book itself would: a chapter
+      // heading or a new chapter file. Very long stretches with neither are cut as a last resort.
+      const natural = p.classList.contains("k-h1") || p.classList.contains("k-h2") || !!(B && B.brk);
+      if (!cur || (natural && wordsIn >= 1200) || wordsIn >= 9000) open();
       cur.el.appendChild(p); wordsIn += n;
       if (B){ nextWord = B.first + B.n; cur.w1 = nextWord - 1; B.ch = chunks.length - 1; }
     });
@@ -122,6 +124,11 @@ const Pager = {
     chunks.forEach(ch => c.appendChild(ch.el));
     this.chunks = chunks; this.chunksFor = Reader.words;
     HL.refreshAll();   // moving paragraphs collapses their painted ranges
+  },
+  // a picture turned out to be a small divider: lay the pages out again around the current place
+  reflowSoon(){
+    clearTimeout(this._rfT);
+    this._rfT = setTimeout(() => { if (!this.on || this.mode !== "text") return; if (this._moving || this._touching){ this.reflowSoon(); return; } this.relayout({ mode:Reader.mode, i:Reading.pos || 0, p:this.idx + 1 }); }, 250);
   },
   unwrapChunks(){
     const c = this.c(); if (!this.chunks) return;
