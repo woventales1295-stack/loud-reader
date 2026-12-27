@@ -637,11 +637,12 @@
   #filterChips button{flex:none; padding:8px 16px; border-radius:20px; font-size:13px; background:transparent}
   #filterChips button.sel{background:var(--text); color:var(--bg); border-color:var(--text); font-weight:600}
   #filterSel{display:none}
-  .fab{position:fixed; right:16px; bottom:calc(18px + env(safe-area-inset-bottom)); z-index:12; display:flex; align-items:center; gap:8px; padding:14px 20px 14px 16px; border-radius:28px; font-weight:600; box-shadow:0 8px 24px rgba(0,0,0,.3)}
+  .fab{position:fixed; right:16px; bottom:calc(18px + env(safe-area-inset-bottom)); z-index:31; display:flex; align-items:center; gap:8px; padding:14px 20px 14px 16px; border-radius:28px; font-weight:600; box-shadow:0 8px 24px rgba(0,0,0,.3)}
   .fab .lbl{display:inline!important}
   .fab svg{width:22px; height:22px; fill:currentColor}
   #shelf #libList{padding-bottom:96px}
-  #shelf:has(#selectBar:not([hidden])) .fab{display:none}
+  /* the add button sits beside the library, not inside it, so it stays put while the books scroll */
+  #shelf[hidden] ~ #addBtn, body.reading-fullscreen #addBtn, #shelf:has(#selectBar:not([hidden])) ~ #addBtn{display:none}
   /* ===== Home: one calm surface in every theme ===== */
   :root{ --rowH:194px; --bkW:110px; --bkH:164px; --serif:"Iowan Old Style","Palatino Linotype",Palatino,"Noto Serif",Georgia,serif }
   body:not(.reading) header{background:var(--bg); border-bottom:none; padding:12px 14px 4px}

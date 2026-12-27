@@ -563,7 +563,11 @@ function zipPath(fromPath, href){
   const out=[]; (base+href).split("/").forEach(seg=>{ if(!seg||seg===".") return; if(seg==="..") out.pop(); else out.push(seg); });
   return out.join("/");
 }
+// a saved parse is reused only if this version of the reader would produce the same thing
+const EPUB_V=2;   // bump when EPUB reading changes (2: footnote and reference links)
+const cacheUsable=(c,name)=>!!(c && c.v===PARSE_V && Array.isArray(c.blocks) && (extOf(name)!=="epub" || (c.ctx && c.ctx.epubV===EPUB_V)));
 async function parseEPUB(blob, onProgress, ctx){
+  if(ctx) ctx.epubV=EPUB_V;
   await ensureZip();
   const zip = await JSZip.loadAsync(blob);
   const xml = (t)=>new DOMParser().parseFromString(t,"application/xml");
@@ -2159,7 +2163,7 @@ const GSearch = {
   async blocksFor(doc){
     if(doc.ocrText && doc.ocrText.length) return doc.ocrText;
     let cached=null; try{ cached=await DB.getParsed(doc.id); }catch(e){}
-    if(cached && cached.blocks && cached.v===PARSE_V) return cached.blocks;
+    if(cacheUsable(cached,doc.name)) return cached.blocks;
     return parseDoc(doc,null,{});
   },
   async indexDoc(doc){
@@ -2612,7 +2616,7 @@ async function openDoc(id){
     else {
       // parsed text is cached (PDF text extraction is the slow part), so reopening a book is instant
       let cached=null; try{ cached=await DB.getParsed(id); }catch(e){}
-      if(cached && cached.v===PARSE_V && Array.isArray(cached.blocks)){ blocks=cached.blocks; doc._ctx=cached.ctx||{}; }
+      if(cacheUsable(cached,doc.name)){ blocks=cached.blocks; doc._ctx=cached.ctx||{}; }
       else if(await shouldDeferText(doc)){ blocks=[]; doc._ctx={ lazy:true, pages:1 }; }   // text PDFs open as page images; their text is only extracted when audio (or text view) is asked for
       else {
         const ctx={}; blocks=await parseDoc(doc,(p)=>{ if(token===parseToken) setStatus(`Reading… ${Math.round(p*100)}%`); },ctx); doc._ctx=ctx;
