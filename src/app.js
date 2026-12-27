@@ -2319,7 +2319,16 @@ const Shelf = {
       }
       list.appendChild(li);
     });
+    this.fitFolderNames();
     Covers.request(here);
+  },
+  // a long folder name shrinks to stay on one line instead of wrapping or being cut off
+  fitFolderNames(){
+    document.querySelectorAll("#libList .fold .nm").forEach(n=>{
+      n.style.fontSize=""; if(!n.clientWidth) return;
+      let px=parseFloat(getComputedStyle(n).fontSize);
+      while(px>14 && n.scrollWidth>n.clientWidth) n.style.fontSize=(--px)+"px";
+    });
   },
   _renderNow(docs,metaById){
     const box=$("#nowRead"); const strip=box.querySelector(".nowStrip"); strip.innerHTML="";
