@@ -699,30 +699,39 @@
   .fold .front .ct{margin:0; font-size:11px; line-height:1.3; font-weight:600; opacity:.7}
   .nowStrip .cover{padding-left:12px; padding-right:8px} .nowStrip .cover .ttl{font-size:12px}
   #libList li.bk.fold .more{top:50%; right:10px; margin-top:-15px; width:30px; height:30px; background:rgba(35,26,6,.12); color:#231a06}
-  /* ===== Folders drawn as bookcases, coloured by the theme ===== */
-  :root{ --sh-back:#e3d2b4; --sh-wood:#b58e63; --sh-edge:#8a6843 }
-  :root[data-theme="light"]{ --sh-back:#e3d2b4; --sh-wood:#b58e63; --sh-edge:#8a6843 }
-  :root[data-theme="sepia"]{ --sh-back:#dcc59c; --sh-wood:#a87b4c; --sh-edge:#7b552f }
-  :root[data-theme="white"]{ --sh-back:#f1f2f5; --sh-wood:#c9ced8; --sh-edge:#a3aab8 }
-  :root[data-theme="gray"]{ --sh-back:#c6c6c6; --sh-wood:#938d86; --sh-edge:#706a64 }
-  :root[data-theme="dark"]{ --sh-back:#1b1511; --sh-wood:#5d432e; --sh-edge:#3c2a1c }
-  :root[data-theme="black"]{ --sh-back:#101013; --sh-wood:#35353d; --sh-edge:#222228 }
-  #libList li.shelfTile{display:block; padding:0; border:none; background:none; box-shadow:none; border-radius:0; position:relative; justify-self:stretch; grid-column:span var(--shelfSpan,1); list-style:none; margin:0 4px 18px; cursor:pointer; text-align:center; min-width:0}
+  /* ===== Folders drawn as sheesham bookcases with glass doors ===== */
+  :root{ --grainH:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20width%3D%27260%27%20height%3D%27260%27%3E%3Cfilter%20id%3D%27g%27%20x%3D%270%27%20y%3D%270%27%20width%3D%27100%25%27%20height%3D%27100%25%27%3E%3CfeTurbulence%20type%3D%27fractalNoise%27%20baseFrequency%3D%270.008%200.13%27%20numOctaves%3D%274%27%20seed%3D%2711%27%20stitchTiles%3D%27stitch%27/%3E%3CfeColorMatrix%20values%3D%270%200%200%200%20.13%20%200%200%200%200%20.05%20%200%200%200%200%20.02%20%203.4%200%200%200%20-1.35%27/%3E%3C/filter%3E%3Crect%20width%3D%27260%27%20height%3D%27260%27%20filter%3D%27url%28%23g%29%27/%3E%3C/svg%3E"); --grainV:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20width%3D%27260%27%20height%3D%27260%27%3E%3Cfilter%20id%3D%27g%27%20x%3D%270%27%20y%3D%270%27%20width%3D%27100%25%27%20height%3D%27100%25%27%3E%3CfeTurbulence%20type%3D%27fractalNoise%27%20baseFrequency%3D%270.13%200.008%27%20numOctaves%3D%274%27%20seed%3D%275%27%20stitchTiles%3D%27stitch%27/%3E%3CfeColorMatrix%20values%3D%270%200%200%200%20.13%20%200%200%200%200%20.05%20%200%200%200%200%20.02%20%203.4%200%200%200%20-1.35%27/%3E%3C/filter%3E%3Crect%20width%3D%27260%27%20height%3D%27260%27%20filter%3D%27url%28%23g%29%27/%3E%3C/svg%3E"); --brass:radial-gradient(circle at 34% 30%,#fff3c4,#d9ac4e 42%,#8a621c 78%,#5c3f0e); --woodDim:1 }
+  :root[data-theme="dark"], :root[data-theme="black"]{ --woodDim:.82 }
+  #libList li.shelfTile{display:block; padding:0; border:none; background:none; box-shadow:none; border-radius:0; position:relative; justify-self:stretch; list-style:none; margin:0 2px 18px; cursor:pointer; text-align:center; min-width:0}
+  #libList li.shelfTile.long{grid-column:1/-1}
   #shelf #libList:has(> .shelfTile){grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); column-gap:10px; padding-left:14px; padding-right:14px}
-  .shelfBox{position:relative; height:136px; box-sizing:border-box; background:var(--sh-back); border:6px solid var(--sh-wood); border-bottom:0; border-radius:8px 8px 3px 3px; box-shadow:inset 0 10px 16px -10px rgba(0,0,0,.45), 0 10px 18px -10px rgba(0,0,0,.45); overflow:visible; margin-bottom:9px}
-  .shelfBox::after{content:""; position:absolute; left:-6px; right:-6px; bottom:-9px; height:9px; background:var(--sh-wood); border-bottom:3px solid var(--sh-edge); border-radius:0 0 4px 4px; box-sizing:border-box}
-  .shelfBox .spines{position:absolute; inset:8px 8px 0; display:flex; align-items:flex-end; justify-content:flex-start; gap:2px; overflow:hidden}
-  .shelfBox .spines b{flex:none; border-radius:2px 2px 0 0; background:linear-gradient(90deg,rgba(0,0,0,.22),rgba(255,255,255,.14) 45%,rgba(0,0,0,.14)), hsl(var(--c) 32% 38%); box-shadow:inset 0 7px 0 -5px rgba(232,208,150,.65), inset 0 13px 0 -12px rgba(232,208,150,.65)}
-  .shelfBox .spines b:last-child:nth-child(n+3){transform-origin:bottom left; transform:rotate(-7deg); margin-left:6px}
-  :root[data-theme="black"] .shelfBox .spines, :root[data-theme="dark"] .shelfBox .spines{filter:brightness(.85)}
+  .shelfBox{position:relative; height:152px; box-sizing:border-box; padding:9px 8px 11px; border-radius:7px 7px 4px 4px; filter:brightness(var(--woodDim));
+    background:var(--grainH), linear-gradient(180deg,#9a5a30,#7a4222 45%,#5e2f17); box-shadow:inset 0 1px 0 rgba(255,214,170,.45), inset 0 -3px 0 rgba(0,0,0,.35), 0 12px 20px -10px rgba(0,0,0,.55)}
+  .shelfBox::before{content:""; position:absolute; left:-3px; right:-3px; top:-3px; height:7px; border-radius:4px; background:var(--grainH), linear-gradient(#a9673a,#6a371b); box-shadow:0 2px 3px rgba(0,0,0,.35)}
+  .cavity{position:relative; height:100%; border-radius:2px; perspective:760px; background:var(--grainV), linear-gradient(180deg,#2a140a,#47240f); box-shadow:inset 0 8px 14px rgba(0,0,0,.6), 0 0 0 1px rgba(0,0,0,.45)}
+  .shelfBox .spines{position:absolute; inset:14px 6px 6px; display:flex; align-items:flex-end; gap:2px; overflow:hidden}
+  .shelfBox .spines::after{content:""}
+  .cavity::after{content:""; position:absolute; left:0; right:0; bottom:0; height:6px; background:var(--grainH), linear-gradient(#a8663a,#5e2f17)}
+  .shelfBox .spines b{flex:none; border-radius:2px 2px 0 0; background:linear-gradient(90deg,rgba(0,0,0,.28),rgba(255,255,255,.18) 42%,rgba(0,0,0,.2)), hsl(var(--c) 38% 40%); box-shadow:inset 0 7px 0 -5px rgba(240,214,150,.8), inset 0 13px 0 -12px rgba(240,214,150,.8)}
+  .shelfBox .spines b:last-of-type:nth-of-type(n+3){transform-origin:bottom left; transform:rotate(-7deg); margin-left:6px}
+  /* glass doors in wooden frames */
+  .door{position:absolute; top:0; bottom:0; box-sizing:border-box; z-index:2; border:6px solid #7a4222; border-image:linear-gradient(160deg,#a9683b,#6b371b 45%,#8c5029 70%,#57290f) 6;
+    background:linear-gradient(118deg,rgba(255,255,255,0) 16%,rgba(255,255,255,.30) 24%,rgba(255,255,255,.06) 34%,rgba(255,255,255,0) 52%,rgba(255,255,255,.16) 62%,rgba(255,255,255,0) 70%), rgba(196,224,235,.10);
+    box-shadow:inset 0 0 0 1px rgba(255,225,185,.35), inset 0 0 14px rgba(190,225,240,.18), 0 0 0 1px rgba(0,0,0,.4); backface-visibility:visible}
+  .door.l{left:0; width:50%; transform-origin:left center}
+  .door.r{right:0; width:50%; transform-origin:right center}
+  .door.lift{left:0; right:0; transform-origin:center top; transform-style:preserve-3d}
+  .door .knob{position:absolute; top:50%; width:11px; height:11px; margin-top:-5px; border-radius:50%; background:var(--brass); box-shadow:0 2px 3px rgba(0,0,0,.6)}
+  .door.l .knob{right:-3px} .door.r .knob{left:-3px}
+  .door .handle{position:absolute; left:50%; bottom:2px; width:76px; height:9px; margin-left:-38px; border-radius:6px; background:linear-gradient(#fbe7ab,#c8993d 45%,#7a5516); box-shadow:0 3px 4px rgba(0,0,0,.55)}
+  .door .handle::before,.door .handle::after{content:""; position:absolute; top:-2px; width:7px; height:13px; border-radius:3px; background:var(--brass)}
+  .door .handle::before{left:-2px} .door .handle::after{right:-2px}
   .shelfTile .nm{margin-top:9px; white-space:nowrap; overflow-x:auto; scrollbar-width:none; color:var(--text); font:600 calc(var(--fold-fs,13px) + 3px)/1.35 var(--serif)}
   .shelfTile .ct{font-size:11px; color:var(--muted); line-height:1.3}
-  #libList li.shelfTile .more{position:absolute; top:9px; right:9px; width:26px; height:26px; padding:0; display:grid; place-items:center; border-radius:50%; background:rgba(0,0,0,.45); border:none; color:#fff; font-size:16px}
+  #libList li.shelfTile .more{position:absolute; z-index:3; top:13px; right:12px; width:26px; height:26px; padding:0; display:grid; place-items:center; border-radius:50%; background:rgba(0,0,0,.55); border:1px solid rgba(240,214,150,.5); color:#fbe7ab; font-size:16px}
   #libList li.shelfTile .checkmark{position:absolute; z-index:3; left:-5px; top:-5px; box-shadow:0 1px 4px rgba(0,0,0,.4)}
-  #libList li.shelfTile.selected .shelfBox{outline:3px solid var(--accent); outline-offset:2px}
-  .shelfFly{position:fixed; z-index:40; pointer-events:none}
-  .shelfFly .half{position:absolute; inset:0}
-  .shelfFly .half.l{clip-path:inset(-20px 50% -20px -20px); transform-origin:left center}
-  .shelfFly .half.r{clip-path:inset(-20px -20px -20px 50%); transform-origin:right center}
-  .shelfFly .shelfBox{width:100%; height:100%; aspect-ratio:auto; margin:0}
+  #libList li.shelfTile.selected .shelfBox{outline:3px solid var(--accent); outline-offset:3px}
+  .shelfVeil{position:fixed; z-index:39; background:var(--bg); pointer-events:none}
+  .shelfBox.shelfFly{position:fixed; z-index:40; margin:0; pointer-events:none}
+  .shelfFly.long .spines b, .shelfFly .spines b{min-width:9px}
 </style>

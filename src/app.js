@@ -2271,6 +2271,14 @@ const GSearch = {
 $("#gClear").onclick=()=>{ $("#gSearch").value=""; GSearch.search(""); };
 
 /* ---------- shelf: library home screen with folders ---------- */
+// bookcase fronts: short shelves have a pair of glass doors with knobs, long ones a single lift-up door
+const LONG_SHELF=12;   // this many books (or a name too long for half the screen) makes a long shelf
+function shelfDoors(tile,cav){
+  cav.querySelectorAll(".door").forEach(d=>d.remove());
+  (tile.classList.contains("long")?["lift"]:["l","r"]).forEach(k=>{
+    const d=el("div","door "+k); d.appendChild(el("i",k==="lift"?"handle":"knob")); cav.appendChild(d);
+  });
+}
 const Shelf = {
   cwd:null, misc:false, visible:false, overReader:false, sort:"recent",
   selectMode:false, selected:new Set(),
@@ -2333,11 +2341,13 @@ const Shelf = {
     // a shelf: a little bookcase drawn in the theme's colours, with its name underneath
     const shelfTile=(name,n,seed)=>{
       const li=el("li","shelfTile"); li.title=name;
-      const box=el("div","shelfBox"); const row=el("div","spines");
-      for(let i=0;i<Math.min(9,n);i++){ const b=el("b"); const k=(seed+i*7)%11;
+      const box=el("div","shelfBox"), cav=el("div","cavity"), row=el("div","spines");
+      const long=n>=LONG_SHELF; if(long) li.classList.add("long");
+      for(let i=0;i<Math.min(long?30:9,n);i++){ const b=el("b"); const k=(seed+i*7)%11;
         b.style.height=(54+((k*17+i*5)%40))+"%"; b.style.width=(9+(k%4)*2)+"px";
         b.style.setProperty("--c",(seed*13+i*47)%360); row.appendChild(b); }
-      box.appendChild(row);
+      cav.appendChild(row); box.appendChild(cav);
+      shelfDoors(li,cav);
       const nm=el("div","nm"); nm.textContent=name; const ct=el("div","ct"); ct.textContent=n+(n===1?" book":" books");
       li.append(box,nm,ct); return li;
     };
@@ -2385,35 +2395,42 @@ const Shelf = {
     this.fitFolderNames();
     Covers.request(here);
   },
-  // the tapped shelf swings open: it grows to fill the screen, its two halves part, and the books settle in
+  // the tapped bookcase comes forward and its glass doors open: a pair swings out, a long one lifts
+  // up and slides back into the cabinet. Then the books settle in.
   async openShelf(tile, go){
     if(this._opening) return; this._opening=true;
     const still=matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const box=tile.querySelector(".shelfBox"), host=$("#shelf");
-    let fly=null;
+    const box=tile.querySelector(".shelfBox"), host=$("#shelf"), long=tile.classList.contains("long");
+    let fly=null, veil=null;
+    const run=(node,frames,opts)=>node.animate(frames,Object.assign({fill:"forwards"},opts)).finished.catch(()=>{});
     try{
       if(!still && box.animate){
         const r=box.getBoundingClientRect(), h=host.getBoundingClientRect();
-        fly=el("div","shelfFly");
-        for(const side of ["l","r"]){ const half=el("div","half "+side); const c=box.cloneNode(true); half.appendChild(c); fly.appendChild(half); }
+        veil=el("div","shelfVeil"); Object.assign(veil.style,{left:h.left+"px", top:h.top+"px", width:h.width+"px", height:h.height+"px"});
+        fly=box.cloneNode(true); fly.classList.add("shelfFly"); if(long) fly.classList.add("long");
         Object.assign(fly.style,{left:r.left+"px", top:r.top+"px", width:r.width+"px", height:r.height+"px"});
-        document.body.appendChild(fly);
-        const s=Math.min(h.width/r.width, h.height/r.height)*.96;
-        const dx=h.left+h.width/2-(r.left+r.width/2), dy=h.top+h.height/2-(r.top+r.height/2);
-        const grow=fly.animate([{transform:"none"},{transform:`translate(${dx}px,${dy}px) scale(${s})`}],{duration:260, easing:"cubic-bezier(.3,.7,.2,1)", fill:"forwards"});
-        await grow.finished.catch(()=>{});
+        document.body.append(veil,fly);
+        const w=Math.min(h.width-24,520), ht=Math.min(h.height*.7, w*(long?.72:.86));
+        run(veil,[{opacity:0},{opacity:1}],{duration:240});
+        await run(fly,[{left:r.left+"px", top:r.top+"px", width:r.width+"px", height:r.height+"px"},
+          {left:(h.left+(h.width-w)/2)+"px", top:(h.top+(h.height-ht)/2)+"px", width:w+"px", height:ht+"px"}],{duration:260, easing:"cubic-bezier(.3,.7,.2,1)"});
+        const ease="cubic-bezier(.45,.05,.3,1)";
+        if(long){
+          const d=fly.querySelector(".door.lift"), dh=d.getBoundingClientRect().height;
+          await run(d,[{transform:"translateZ(0px) rotateX(0deg)"},{transform:"translateZ(0px) rotateX(89deg)", offset:.55},
+            {transform:`translateZ(${-dh}px) rotateX(89deg)`}],{duration:620, easing:ease});
+        } else {
+          await Promise.all([run(fly.querySelector(".door.l"),[{transform:"rotateY(0deg)"},{transform:"rotateY(-108deg)"}],{duration:460, easing:ease}),
+            run(fly.querySelector(".door.r"),[{transform:"rotateY(0deg)"},{transform:"rotateY(108deg)"}],{duration:460, easing:ease})]);
+        }
       }
       go(); host.scrollTop=0; await this.render();
       if(fly){
-        const opts={duration:300, easing:"cubic-bezier(.4,0,.2,1)", fill:"forwards"};
-        const l=fly.querySelector(".half.l"), rr=fly.querySelector(".half.r");
-        l.animate([{transform:"none",opacity:1},{transform:"perspective(600px) translateX(-18%) rotateY(-75deg)",opacity:0}],opts);
-        const done=rr.animate([{transform:"none",opacity:1},{transform:"perspective(600px) translateX(18%) rotateY(75deg)",opacity:0}],opts);
         [...document.querySelectorAll("#libList > li")].slice(0,12).forEach((li,i)=>li.animate(
-          [{opacity:0, transform:"translateY(18px) scale(.94)"},{opacity:1, transform:"none"}],{duration:260, delay:60+i*28, easing:"ease-out", fill:"backwards"}));
-        await done.finished.catch(()=>{});
+          [{opacity:0, transform:"translateY(18px) scale(.94)"},{opacity:1, transform:"none"}],{duration:260, delay:40+i*28, easing:"ease-out", fill:"backwards"}));
+        await Promise.all([run(fly,[{opacity:1, transform:"scale(1)"},{opacity:0, transform:"scale(1.12)"}],{duration:240}), run(veil,[{opacity:1},{opacity:0}],{duration:240})]);
       }
-    } finally { if(fly) fly.remove(); this._opening=false; }
+    } finally { if(fly) fly.remove(); if(veil) veil.remove(); this._opening=false; }
   },
   // a long folder name shrinks to stay on one line instead of wrapping or being cut off
   fitFolderNames(){
@@ -2422,8 +2439,9 @@ const Shelf = {
       let px=parseFloat(getComputedStyle(n).fontSize);
       while(px>14 && n.scrollWidth>n.clientWidth) n.style.fontSize=(--px)+"px";
       // still too long at a readable size: give that shelf the whole row
-      const tile=n.closest(".shelfTile"); tile.style.gridColumn="";
-      if(n.scrollWidth>n.clientWidth){ tile.style.gridColumn="1/-1"; n.style.fontSize=""; px=parseFloat(getComputedStyle(n).fontSize); while(px>13 && n.scrollWidth>n.clientWidth) n.style.fontSize=(--px)+"px"; }
+      const tile=n.closest(".shelfTile");
+      if(n.scrollWidth>n.clientWidth && !tile.classList.contains("long")){ tile.classList.add("long"); shelfDoors(tile,tile.querySelector(".cavity")); }
+      if(tile.classList.contains("long")){ n.style.fontSize=""; px=parseFloat(getComputedStyle(n).fontSize); while(px>13 && n.scrollWidth>n.clientWidth) n.style.fontSize=(--px)+"px"; }
     });
   },
   _renderNow(docs,metaById){
