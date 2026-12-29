@@ -345,6 +345,7 @@ const ReadAloud = {
 $("#readAloudBtn").onclick=()=>{ ReadAloud.toggle(); };
 ReadAloud.init(); // load the saved on/off state -- without this it silently resets to "on" every launch
 async function parsePDF(blob, onProgress, ctx){
+  if(ctx) ctx.pdfV=PDF_V;
   await ensurePdf();
   const pdf = await pdfjsLib.getDocument({ data: await blob.arrayBuffer() }).promise;
   if (ctx) ctx.pages = pdf.numPages;
@@ -367,7 +368,8 @@ async function parsePDF(blob, onProgress, ctx){
       const x=it.transform[4];
       const h=Math.abs(it.transform[3])||0;
       const w=(it.width!=null && it.width>0) ? it.width : (Math.abs(it.transform[0])*(it.str||"").length*0.5);
-      lineItems.push({str:it.str, x, y, w, h});
+      const fam=(content.styles && content.styles[it.fontName] && content.styles[it.fontName].fontFamily) || "serif";
+      lineItems.push({str:it.str, x, y, w, h, fam});
       lineSizes.push(h);
       if(it.hasEOL) flush(y);
       lastY=y;
@@ -384,15 +386,22 @@ async function parsePDF(blob, onProgress, ctx){
    item contains internal whitespace. Adjacent items with no real gap between
    them (common for kerned runs) are merged into a single word rather than
    split, using a gap threshold relative to line height. */
+// how wide a piece of text is, relative to other text in the same kind of font
+let _mctx=null;
+function textUnits(s, fam){
+  if(!_mctx) _mctx=document.createElement("canvas").getContext("2d");
+  _mctx.font="100px "+(fam||"serif");
+  return _mctx.measureText(s).width;
+}
 function lineItemsToWords(items, pageHeight){
   const words=[]; let pending=null;
   const GAP_FRAC=0.25;
   for (const it of items){
     const pieces = (it.str||"").split(/(\s+)/);
-    let cx=it.x; const totalChars=(it.str||"").length || 1;
+    let cx=it.x; const total=textUnits(it.str||"", it.fam) || 1;
     for (const piece of pieces){
       if (piece==="") continue;
-      const pw = it.w * (piece.length/totalChars);
+      const pw = it.w * (textUnits(piece, it.fam)/total);
       if (/^\s+$/.test(piece)){
         if (pending){ words.push(pending); pending=null; }
         cx += pw; continue;
@@ -564,8 +573,10 @@ function zipPath(fromPath, href){
   return out.join("/");
 }
 // a saved parse is reused only if this version of the reader would produce the same thing
+const PDF_V=2;    // bump when PDF word positions change (2: widths measured per letter)
 const EPUB_V=2;   // bump when EPUB reading changes (2: footnote and reference links)
-const cacheUsable=(c,name)=>!!(c && c.v===PARSE_V && Array.isArray(c.blocks) && (extOf(name)!=="epub" || (c.ctx && c.ctx.epubV===EPUB_V)));
+const cacheUsable=(c,name)=>!!(c && c.v===PARSE_V && Array.isArray(c.blocks) && (extOf(name)!=="epub" || (c.ctx && c.ctx.epubV===EPUB_V)) &&
+  (extOf(name)!=="pdf" || (c.ctx && (c.ctx.pdfV===PDF_V || c.ctx.lazy))));
 async function parseEPUB(blob, onProgress, ctx){
   if(ctx) ctx.epubV=EPUB_V;
   await ensureZip();
@@ -2261,7 +2272,7 @@ $("#gClear").onclick=()=>{ $("#gSearch").value=""; GSearch.search(""); };
 
 /* ---------- shelf: library home screen with folders ---------- */
 const Shelf = {
-  cwd:null, visible:false, overReader:false, sort:"recent",
+  cwd:null, misc:false, visible:false, overReader:false, sort:"recent",
   selectMode:false, selected:new Set(),
   async _load(){
     const [docs,metas]=await Promise.all([DB.allDocs(),DB.allMeta()]);
@@ -2277,6 +2288,7 @@ const Shelf = {
   show(overReader){ this.visible=true; this.overReader=!!overReader&&UI.activeId!=null; $("#shelf").hidden=false; if(typeof Reading!=="undefined") Reading.syncChrome(); return this.render(); },
   hide(){ if(this.selectMode) this.exitSelectMode(true); this.visible=false; $("#shelf").hidden=true; if(typeof Reading!=="undefined") Reading.syncChrome(); },
   async up(){
+    if(this.misc){ this.misc=false; return this.render(); }
     const {folders}=await this._load(); const f=folders.find(x=>x.id===this.cwd);
     this.cwd=(f&&f.parent)||null; return this.render();
   },
@@ -2285,50 +2297,69 @@ const Shelf = {
     if(typeof Reading!=="undefined" && UI.activeId!=null){ try{ await Reading.flush(); }catch(e){} }
     const {docs,metaById,folders,fids,folderOf}=await this._load();
     if(this.cwd && !fids.has(this.cwd)) this.cwd=null;
+    if(this.cwd) this.misc=false;
     // breadcrumbs
     const crumbs=$("#crumbs"); crumbs.innerHTML="";
-    const mk=(label,id,last)=>{ const b=el("button"); b.textContent=label; b.onclick=()=>{ this.cwd=id; this.render(); }; crumbs.appendChild(b);
+    const mk=(label,id,last)=>{ const b=el("button"); b.textContent=label; b.onclick=()=>{ this.cwd=id; if(id===null && label==="Library") this.misc=false; this.render(); }; crumbs.appendChild(b);
       if(!last){ const sp=el("span","sep"); sp.textContent="›"; crumbs.appendChild(sp); } };
     const chain=this.chain(folders,this.cwd);
-    mk("Library",null,chain.length===0);
+    mk("Library",null,chain.length===0 && !this.misc);
     chain.forEach((f,i)=>mk(f.name,f.id,i===chain.length-1));
+    if(this.misc) mk("Misc.",null,true);
     // data for this level
     await Covers.load();
     const stOf=(d)=>{ const m=metaById[d.id]||{}; if(m.finished) return "finished"; return (m.progress>0 || m.page>1 || (m.readSecs||0)>20)?"reading":"unread"; };
     const flt=this.filter||"all";
     let here=docs.filter(d=>folderOf(d)===this.cwd);
     if(flt!=="all") here=here.filter(d=>stOf(d)===flt);
-    const subs=flt!=="all"?[]:folders.filter(f=>((f.parent&&fids.has(f.parent))?f.parent:null)===this.cwd).sort((a,b)=>naturalCmp(a.name||"",b.name||""));
+    const subs=(flt!=="all"||this.misc)?[]:folders.filter(f=>((f.parent&&fids.has(f.parent))?f.parent:null)===this.cwd).sort((a,b)=>naturalCmp(a.name||"",b.name||""));
     const pctOf=(d)=>{ const m=metaById[d.id]; return (m&&m.progress>0&&m.wordCount>1)?Math.min(100,Math.round(m.progress/(m.wordCount-1)*100)):0; };
     const last=(d)=>(metaById[d.id]&&metaById[d.id].lastOpened)||d.addedAt||0;
     if(this.sort==="name") here.sort((a,b)=>naturalCmp(a.name,b.name));
     else if(this.sort==="progress") here.sort((a,b)=>pctOf(b)-pctOf(a)||last(b)-last(a));
     else here.sort((a,b)=>last(b)-last(a));
+    // the top level is a room of shelves; books that aren't in a folder share the "Misc." shelf
+    const shelves=!this.cwd && !this.misc && flt==="all";
+    const loose=shelves?here:[]; if(shelves) here=[];
     this._renderNow(docs,metaById);
     GSearch.pump();
     const list=$("#libList"); list.innerHTML="";
-    if(!subs.length && !here.length){
+    if(!subs.length && !here.length && !loose.length){
       list.innerHTML = this.cwd ? '<div class="empty">This folder is empty.<br>Tap “Add book” to import books here.</div>'
         : '<div class="empty">Your library is empty.<br>Tap “Add book” to import PDF, EPUB, MOBI, DOCX, FB2, TXT, Markdown, HTML or comic (CBZ/CBR) files.</div>';
       return;
     }
     const hueOf=(str)=>{ let h=0; for(let i=0;i<str.length;i++) h=(h*31+str.charCodeAt(i))>>>0; return [12,24,36,48,92,150,178,205,258,282,322,350][h%12]; };
+    // a shelf: a little bookcase drawn in the theme's colours, with its name underneath
+    const shelfTile=(name,n,seed)=>{
+      const li=el("li","shelfTile"); li.title=name;
+      const box=el("div","shelfBox"); const row=el("div","spines");
+      for(let i=0;i<Math.min(9,n);i++){ const b=el("b"); const k=(seed+i*7)%11;
+        b.style.height=(54+((k*17+i*5)%40))+"%"; b.style.width=(9+(k%4)*2)+"px";
+        b.style.setProperty("--c",(seed*13+i*47)%360); row.appendChild(b); }
+      box.appendChild(row);
+      const nm=el("div","nm"); nm.textContent=name; const ct=el("div","ct"); ct.textContent=n+(n===1?" book":" books");
+      li.append(box,nm,ct); return li;
+    };
+    const seedOf=(str)=>{ let h=0; for(let i=0;i<str.length;i++) h=(h*31+str.charCodeAt(i))>>>0; return h%997; };
     subs.forEach(f=>{
-      const li=el("li","bk fold"); li.title=f.name; li.style.setProperty("--h",hueOf(f.name));
       const n=docs.filter(d=>folderOf(d)===f.id).length+folders.filter(x=>x.parent===f.id).length;
-      const cv=el("div","cover"); const sp=el("div","spines"); for(let i=0;i<Math.min(4,Math.max(2,n));i++){ const b=el("b"); b.style.height=(26+((i*13+n*7)%20))+"px"; b.style.background="hsl("+((hueOf(f.name)+i*47)%360)+" 36% "+(38+(i%2)*8)+"%)"; sp.appendChild(b); }
-      const fr=el("div","front"); const nm=el("div","nm"); nm.textContent=f.name; const ct=el("div","ct"); ct.textContent=n+(n===1?" item":" items"); fr.append(nm,ct);
-      cv.append(sp,fr); li.appendChild(cv);
+      const li=shelfTile(f.name,n,seedOf(f.name));
       if(this.selectMode){
         const chk=el("div","checkmark"+(this.selected.has(f.id)?" checked":""));
         li.classList.add("selectableItem"); if(this.selected.has(f.id)) li.classList.add("selected");
         li.appendChild(chk); li.onclick=()=>{ this.toggleSelect(f.id); this.render(); };
       } else {
         const more=el("button","more"); more.textContent="⋯"; more.title="Folder options"; more.onclick=(e)=>{ e.stopPropagation(); this.folderMenu(f); };
-        li.appendChild(more); li.onclick=()=>{ this.cwd=f.id; this.render(); };
+        li.appendChild(more); li.onclick=()=>this.openShelf(li,()=>{ this.cwd=f.id; });
       }
       list.appendChild(li);
     });
+    if(loose.length){
+      const li=shelfTile("Misc.",loose.length,5);
+      li.classList.add("misc"); li.onclick=()=>this.openShelf(li,()=>{ this.misc=true; });
+      list.appendChild(li);
+    }
     here.forEach(d=>{
       const li=el("li","bk"); if(d.id===UI.activeId) li.classList.add("active"); li.dataset.id=d.id; li.title=d.name;
       const ext=extOf(d.name); const title=d.name.replace(/\.[^.]+$/,"").replace(/[_]+/g," ");
@@ -2354,12 +2385,45 @@ const Shelf = {
     this.fitFolderNames();
     Covers.request(here);
   },
+  // the tapped shelf swings open: it grows to fill the screen, its two halves part, and the books settle in
+  async openShelf(tile, go){
+    if(this._opening) return; this._opening=true;
+    const still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const box=tile.querySelector(".shelfBox"), host=$("#shelf");
+    let fly=null;
+    try{
+      if(!still && box.animate){
+        const r=box.getBoundingClientRect(), h=host.getBoundingClientRect();
+        fly=el("div","shelfFly");
+        for(const side of ["l","r"]){ const half=el("div","half "+side); const c=box.cloneNode(true); half.appendChild(c); fly.appendChild(half); }
+        Object.assign(fly.style,{left:r.left+"px", top:r.top+"px", width:r.width+"px", height:r.height+"px"});
+        document.body.appendChild(fly);
+        const s=Math.min(h.width/r.width, h.height/r.height)*.96;
+        const dx=h.left+h.width/2-(r.left+r.width/2), dy=h.top+h.height/2-(r.top+r.height/2);
+        const grow=fly.animate([{transform:"none"},{transform:`translate(${dx}px,${dy}px) scale(${s})`}],{duration:260, easing:"cubic-bezier(.3,.7,.2,1)", fill:"forwards"});
+        await grow.finished.catch(()=>{});
+      }
+      go(); host.scrollTop=0; await this.render();
+      if(fly){
+        const opts={duration:300, easing:"cubic-bezier(.4,0,.2,1)", fill:"forwards"};
+        const l=fly.querySelector(".half.l"), rr=fly.querySelector(".half.r");
+        l.animate([{transform:"none",opacity:1},{transform:"perspective(600px) translateX(-18%) rotateY(-75deg)",opacity:0}],opts);
+        const done=rr.animate([{transform:"none",opacity:1},{transform:"perspective(600px) translateX(18%) rotateY(75deg)",opacity:0}],opts);
+        [...document.querySelectorAll("#libList > li")].slice(0,12).forEach((li,i)=>li.animate(
+          [{opacity:0, transform:"translateY(18px) scale(.94)"},{opacity:1, transform:"none"}],{duration:260, delay:60+i*28, easing:"ease-out", fill:"backwards"}));
+        await done.finished.catch(()=>{});
+      }
+    } finally { if(fly) fly.remove(); this._opening=false; }
+  },
   // a long folder name shrinks to stay on one line instead of wrapping or being cut off
   fitFolderNames(){
-    document.querySelectorAll("#libList .fold .nm").forEach(n=>{
+    document.querySelectorAll("#libList .shelfTile .nm").forEach(n=>{
       n.style.fontSize=""; if(!n.clientWidth) return;
       let px=parseFloat(getComputedStyle(n).fontSize);
       while(px>14 && n.scrollWidth>n.clientWidth) n.style.fontSize=(--px)+"px";
+      // still too long at a readable size: give that shelf the whole row
+      const tile=n.closest(".shelfTile"); tile.style.gridColumn="";
+      if(n.scrollWidth>n.clientWidth){ tile.style.gridColumn="1/-1"; n.style.fontSize=""; px=parseFloat(getComputedStyle(n).fontSize); while(px>13 && n.scrollWidth>n.clientWidth) n.style.fontSize=(--px)+"px"; }
     });
   },
   _renderNow(docs,metaById){
@@ -2368,7 +2432,7 @@ const Shelf = {
     const act=docs.map(d=>{ const m=metaById[d.id]||{}; const wc=m.wordCount||0; const pct=(m.progress>0&&wc>1)?m.progress/(wc-1):0; return {d,secs:m.readSecs||0,pct,last:m.lastOpened||0}; })
       .filter(x=>(x.secs>=60 || x.pct>0.005) && x.pct<0.985)
       .sort((a,b)=>(b.secs-a.secs)||(b.last-a.last)).slice(0,8);
-    if(!act.length || this.cwd || this.selectMode){ box.hidden=true; return; }
+    if(!act.length || this.cwd || this.misc || this.selectMode){ box.hidden=true; return; }
     const hueOf=(str)=>{ let h=0; for(let i=0;i<str.length;i++) h=(h*31+str.charCodeAt(i))>>>0; return [12,24,36,48,92,150,178,205,258,282,322,350][h%12]; };
     act.forEach((x,i)=>{
       const li=el("div","bk"); li.title=x.d.name; const title=x.d.name.replace(/\.[^.]+$/,"").replace(/[_]+/g," "); li.style.setProperty("--h",hueOf(title));
@@ -2394,7 +2458,8 @@ const Shelf = {
   },
   async selectAll(){
     const {docs,folders,fids,folderOf}=await this._load();
-    const ids=[...docs.filter(d=>folderOf(d)===this.cwd).map(d=>d.id),...folders.filter(f=>((f.parent&&fids.has(f.parent))?f.parent:null)===this.cwd).map(f=>f.id)];
+    const shelves=!this.cwd && !this.misc && (this.filter||"all")==="all";
+    const ids=[...(shelves?[]:docs.filter(d=>folderOf(d)===this.cwd).map(d=>d.id)),...(this.misc?[]:folders.filter(f=>((f.parent&&fids.has(f.parent))?f.parent:null)===this.cwd).map(f=>f.id))];
     if(ids.every(i=>this.selected.has(i))) this.selected.clear(); else ids.forEach(i=>this.selected.add(i));
     this.updateSelectBar(); this.render();
   },
@@ -2512,7 +2577,7 @@ const Shelf = {
     await this.render();
   }
 };
-$("#newFolderBtn").onclick=async()=>{ if(await Shelf.newFolder(Shelf.cwd)) Shelf.render(); };
+$("#newFolderBtn").onclick=async()=>{ if(await Shelf.newFolder(Shelf.cwd)){ Shelf.misc=false; Shelf.render(); } };
 $("#filterSel").onchange=(e)=>{ Shelf.filter=e.target.value; Shelf.render(); try{ DB.setMeta(Theme.SETTINGS_ID,{filter:Shelf.filter}); }catch(_){} };
 $("#sortSel").onchange=(e)=>{ Shelf.sort=e.target.value; Shelf.render(); try{ DB.setMeta(Theme.SETTINGS_ID,{sort:Shelf.sort}); }catch(_){} };
 (async()=>{ try{ const m=await DB.getMeta(Theme.SETTINGS_ID); if(m&&m.sort){ Shelf.sort=m.sort; $("#sortSel").value=m.sort; } if(m&&m.filter){ Shelf.filter=m.filter; $("#filterSel").value=m.filter; syncChips(); Shelf.render(); } }catch(e){} })();
@@ -3041,18 +3106,30 @@ const Annot = {
       minX=Math.min(minX,w.x); maxX=Math.max(maxX,w.x+w.w); minY=Math.min(minY,w.y); maxY=Math.max(maxY,w.y+w.h); }
     return minX===Infinity ? null : {x:minX,y:minY,w:maxX-minX,h:maxY-minY};
   },
+  // one box per printed line, from the first selected word on it to the last
+  _lineRects(a,b,page){
+    const out=[]; let r=null;
+    for(let i=a;i<=b;i++){
+      const w=Reader.words[i]; if(!w||w.x==null||(page!=null&&w.page!==page)) continue;
+      const mid=w.y+w.h/2;
+      if(r && mid>r.y && mid<r.y+r.h && w.x>=r.x1-w.h && w.x-r.x1<w.h*4){
+        r.x1=Math.max(r.x1,w.x+w.w); const top=Math.min(r.y,w.y), bot=Math.max(r.y+r.h,w.y+w.h); r.y=top; r.h=bot-top;
+      } else { r={x:w.x, x1:w.x+w.w, y:w.y, h:w.h}; out.push(r); }
+    }
+    return out.map(r=>({x:r.x, y:r.y, w:r.x1-r.x, h:r.h*1.1}));   // a little extra below for descenders
+  },
   _showSelectionOverlay(){
     this._clearSelectionOverlay();
     const [a,b]=this.range();
     if (Reader.mode==="pdf"){
       const page=Reader.words[a].page; const wrapper=Reader.pageWrappers[page]; if(!wrapper) return;
       const scale=Reader.pageDisplayScale[page]||(wrapper.clientWidth/(Reader.pagePtWidth[page]||612));
-      const bb=this._wordSpanBBox(a,b,page); if(!bb) return;
-      const elx=el("div"); elx.className="pdfannot sel-preview-pdf"; elx.dataset.color="yellow";
-      elx.style.left=(bb.x*scale)+"px"; elx.style.top=(bb.y*scale)+"px";
-      elx.style.width=(bb.w*scale)+"px"; elx.style.height=(bb.h*scale)+"px";
-      elx.style.outline="2px dashed #6a45ff";
-      wrapper.appendChild(elx); this._selPreviewEl=elx;
+      this._lineRects(a,b,page).forEach(bb=>{
+        const elx=el("div"); elx.className="pdfannot sel-preview-pdf"; elx.dataset.color="yellow";
+        elx.style.left=(bb.x*scale)+"px"; elx.style.top=(bb.y*scale)+"px";
+        elx.style.width=(bb.w*scale)+"px"; elx.style.height=(bb.h*scale)+"px";
+        wrapper.appendChild(elx); this._selPreviewEl=elx;
+      });
     } else if (HL.ok){
       HL.paint("bux-sel",a,b); this._joinParas(a,b,"hlj-sel");
     } else {
@@ -3077,7 +3154,7 @@ const Annot = {
   _clearSelectionOverlay(){
     HL.clear(n=>n==="bux-sel");
     document.getElementById("content").querySelectorAll("p.hlj-sel").forEach(p=>p.classList.remove("hlj-sel", ...(/hlj-(yellow|green|pink|blue)/.test(p.className)?[]:["hlj"])));
-    if (this._selPreviewEl){ this._selPreviewEl.remove(); this._selPreviewEl=null; }
+    document.querySelectorAll(".sel-preview-pdf").forEach(n=>n.remove()); this._selPreviewEl=null;
     if (!HL.ok) document.querySelectorAll(".w.sel-preview").forEach(s=>s.classList.remove("sel-preview"));
   },
   _showToolbar(){ $("#annotToolbar").hidden=false; this._positionToolbar(); },
@@ -3090,7 +3167,11 @@ const Annot = {
     const bar=$("#annotToolbar"); if(bar.hidden || document.body.classList.contains("selDragging")) return;   // the menu appears when the finger lifts
     $("#annotRemoveBtn").hidden=!this.overlapping().length;
     let rect=null;
-    if (Reader.mode==="pdf" && this._selPreviewEl) rect=this._selPreviewEl.getBoundingClientRect();
+    if (Reader.mode==="pdf" && this._selPreviewEl){   // the whole selection: all of its line boxes
+      const rs=[...document.querySelectorAll(".sel-preview-pdf")].map(n=>n.getBoundingClientRect());
+      const top=Math.min(...rs.map(r=>r.top)), bottom=Math.max(...rs.map(r=>r.bottom)), left=Math.min(...rs.map(r=>r.left)), right=Math.max(...rs.map(r=>r.right));
+      rect={top,bottom,left,right,width:right-left,height:bottom-top};
+    }
     else { const [x,y]=this.range(), f=wordClientRect(x), l=wordClientRect(y);   // clear the whole selection, not just its last word
       if (f && l) rect={ top:Math.min(f.top,l.top), bottom:Math.max(f.bottom,l.bottom), left:Math.min(f.left,l.left), width:Math.max(f.right,l.right)-Math.min(f.left,l.left) }; }
     if (!rect) return;
@@ -3176,12 +3257,14 @@ const Annot = {
     if (Reader.mode==="pdf"){
       const wrapper=Reader.pageWrappers[a.page]; if(!wrapper || wrapper.dataset.rendered!=="1") return; // re-drawn when that page's canvas renders, see renderPageCanvas
       const scale=Reader.pageDisplayScale[a.page]||(wrapper.clientWidth/(Reader.pagePtWidth[a.page]||612));
-      const bb=this._wordSpanBBox(a.startWord,a.endWord,a.page); if(!bb) return;
-      const rectEl=el("div"); rectEl.className="pdfannot"; rectEl.dataset.color=a.color;
-      rectEl.style.left=(bb.x*scale)+"px"; rectEl.style.top=(bb.y*scale)+"px";
-      rectEl.style.width=(bb.w*scale)+"px"; rectEl.style.height=(bb.h*scale)+"px";
-      rectEl.addEventListener("click",(e)=>{ e.stopPropagation(); Annot.openNoteEditor(a); });
-      wrapper.appendChild(rectEl);
+      const rects=this._lineRects(a.startWord,a.endWord,a.page); const bb=rects[0]; if(!bb) return;
+      rects.forEach(r=>{
+        const rectEl=el("div"); rectEl.className="pdfannot"; rectEl.dataset.color=a.color;
+        rectEl.style.left=(r.x*scale)+"px"; rectEl.style.top=(r.y*scale)+"px";
+        rectEl.style.width=(r.w*scale)+"px"; rectEl.style.height=(r.h*scale)+"px";
+        rectEl.addEventListener("click",(e)=>{ e.stopPropagation(); Annot.openNoteEditor(a); });
+        wrapper.appendChild(rectEl);
+      });
       if (a.note){
         const marker=el("div"); marker.className="pdfannot note-marker";
         marker.style.left=Math.max(0,bb.x*scale-8)+"px"; marker.style.top=(bb.y*scale-8)+"px";
@@ -3324,6 +3407,8 @@ $("#content").addEventListener("pointermove",(e)=>{
 const _lpCancel=()=>{ _lpDown=false; clearTimeout(_lpTimer); _lpTimer=null; if(SelDrag.mode==="new") SelDrag.end(); };
 $("#content").addEventListener("pointerup",()=>{ _lpDown=false; clearTimeout(_lpTimer); _lpTimer=null; if (SelDrag.mode==="new") SelDrag.end(); else if (_lpFired) suppressNextClick(); });
 $("#content").addEventListener("pointercancel",_lpCancel);
+// a mouse can be released over a selection handle, outside the page: still finish the drag
+window.addEventListener("pointerup",()=>{ if(SelDrag.mode==="new"){ _lpDown=false; SelDrag.end(); } });
 $("#reader").addEventListener("scroll",()=>{ if(Annot.selecting) SelDrag.position(); },{passive:true});
 // while dragging a selection the page must not scroll under the finger
 document.addEventListener("touchmove",(e)=>{ if(SelDrag.mode && e.cancelable) e.preventDefault(); },{passive:false});
@@ -3578,13 +3663,13 @@ window.__handleBack=function(){
   }
   if(document.body.classList.contains("reading-fullscreen")){ toggleFullscreen(false); return true; }
   if(Shelf.visible){
-    if(Shelf.cwd){ Shelf.up(); return true; }
+    if(Shelf.cwd || Shelf.misc){ Shelf.up(); return true; }
     if(Shelf.overReader && UI.activeId!=null){ Shelf.hide(); return true; }
     return false;                      // shelf root: let the app exit
   }
   if(UI.activeId!=null){               // reader -> shelf (in the book's own folder)
     if(Speech.playing) Speech.pause(); else saveProgress(true);
-    DB.getMeta(UI.activeId).then(m=>{ Shelf.cwd=(m&&m.folderId)||null; Shelf.show(false); });
+    DB.getMeta(UI.activeId).then(m=>{ Shelf.cwd=(m&&m.folderId)||null; Shelf.misc=!Shelf.cwd; Shelf.show(false); });
     return true;
   }
   return false;
