@@ -734,4 +734,20 @@
   .shelfVeil{position:fixed; z-index:39; background:var(--bg); pointer-events:none}
   .shelfBox.shelfFly{position:fixed; z-index:40; margin:0; pointer-events:none}
   .shelfFly.long .spines b, .shelfFly .spines b{min-width:9px}
+  /* ===== Inside a shelf: books stand on sheesham planks ===== */
+  #shelf #libList.inShelf{ --row:calc(var(--bkH) + 40px); --plank:16px;
+    flex:0 0 auto; margin:8px 8px 96px; padding:0 12px; grid-auto-rows:var(--row); row-gap:0; align-content:start; align-items:end; min-height:calc(var(--row) * 3);
+    border-top:12px solid #7a4222; border-image:linear-gradient(#a9683b,#5e2f17) 12 / 12px 0 0 0; border-radius:8px; filter:brightness(var(--woodDim));
+    background:
+      linear-gradient(90deg,#8a4c28 0 7px,#4a2311 7px 9px,transparent 9px calc(100% - 9px),#4a2311 calc(100% - 9px) calc(100% - 7px),#8a4c28 calc(100% - 7px)),
+      var(--grainH),
+      repeating-linear-gradient(180deg, rgba(0,0,0,.55) 0, rgba(0,0,0,0) 18px, rgba(0,0,0,0) calc(var(--row) - var(--plank)), #c07c49 calc(var(--row) - var(--plank)), #9a5a30 calc(var(--row) - 9px), #6b371b calc(var(--row) - 8px), #52270f calc(var(--row) - 2px), #2a1308 var(--row)),
+      linear-gradient(#452110,#452110);
+    box-shadow:0 14px 24px -12px rgba(0,0,0,.6)}
+  #libList.inShelf li.bk{margin:0 0 var(--plank); align-self:end}
+  #libList.inShelf li.bk .cover{box-shadow:0 0 0 1px rgba(255,226,190,.2), 5px 0 9px -2px rgba(0,0,0,.6), 0 3px 3px -1px rgba(0,0,0,.7)}
+  #libList.inShelf li.shelfTile{align-self:end; margin:0 2px var(--plank)}
+  #libList.inShelf .shelfTile .shelfBox{height:126px}
+  #libList.inShelf .shelfTile .nm{color:#fbe9d2} #libList.inShelf .shelfTile .ct{color:#e0bd98}
+  #libList.inShelf .empty{grid-column:1/-1; align-self:center; color:#f3dcc0; background:none; border:none}
 </style>

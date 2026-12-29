@@ -2332,6 +2332,7 @@ const Shelf = {
     this._renderNow(docs,metaById);
     GSearch.pump();
     const list=$("#libList"); list.innerHTML="";
+    list.classList.toggle("inShelf", !!(this.cwd || this.misc));   // inside a shelf the books stand in a bookcase
     if(!subs.length && !here.length && !loose.length){
       list.innerHTML = this.cwd ? '<div class="empty">This folder is empty.<br>Tap “Add book” to import books here.</div>'
         : '<div class="empty">Your library is empty.<br>Tap “Add book” to import PDF, EPUB, MOBI, DOCX, FB2, TXT, Markdown, HTML or comic (CBZ/CBR) files.</div>';
